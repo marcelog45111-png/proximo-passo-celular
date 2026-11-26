@@ -327,6 +327,71 @@ export function gravarItens(itens, extras) {
   return { marcar: true, linhas, apagar: existentes.filter((id) => !ficam.has(id)) };
 }
 
+// ---------- o banco de alimentos de todas as contas (26/11/2026) ----------
+// Pedido: "eu adicionei um pao pullman especifico em uma conta porem na outra n vai ... a dieta e compartilhada
+// em todas as contas, mas tome cuidado com invasoes". A tabela e `alimentos_comuns` (docs/supabase/
+// alimentos-comuns.sql). Aqui: o que pode subir, a busca limpa e a conferencia do que desce (outra conta pode ter
+// posto qualquer coisa: o que nao passa nas mesmas regras do banco e ignorado).
+
+export const UNIDADES_COMUNS = ['g', 'ml', 'unidade', 'fatia', 'colher', 'xícara', 'copo', 'scoop', 'porção'];
+const FONTES = ['rotulo', 'manual', 'ia'];
+
+/** As regras da tabela, iguais as do SQL. Devolve a linha limpa ou null. */
+export function alimentoComum(x) {
+  if (typeof x !== 'object' || x === null) return null;
+  const nome = String(x.nome ?? '').replace(/\s+/g, ' ').trim();
+  if (nome.length < 2 || nome.length > 80 || /[\u0000-\u001f\u007f<>]/.test(nome)) return null;
+  const num = (v, max) => { const n = Number(v); return Number.isFinite(n) && n >= 0 && n <= max ? Math.round(n * 10) / 10 : null; };
+  const porcao = num(x.porcao, 5000);
+  const kcal = num(x.kcal, 5000);
+  const proteina = num(x.proteina, 1000);
+  const carboidrato = num(x.carboidrato, 1000);
+  const gordura = num(x.gordura, 1000);
+  if ([porcao, kcal, proteina, carboidrato, gordura].includes(null) || porcao <= 0) return null;
+  if (!UNIDADES_COMUNS.includes(x.unidade)) return null;
+  const fonte = FONTES.includes(x.fonte) ? x.fonte : null;
+  if (!fonte) return null;
+  if ((x.unidade === 'g' || x.unidade === 'ml') && (proteina + carboidrato + gordura > porcao || kcal > porcao * 9.5)) return null;
+  if (4 * proteina + 4 * carboidrato + 9 * gordura > kcal * 1.5 + 25) return null;
+  return { nome, porcao, unidade: x.unidade, kcal, proteina, carboidrato, gordura, fonte };
+}
+
+/** O alimento salvo (formato do PC) como linha para subir. `fonte`: 'rotulo', 'manual' ou 'ia'. */
+export function comumDoSalvo(s, fonte) {
+  return alimentoComum({ nome: s.nome, porcao: s.peso ?? 1, unidade: s.peso ? (s.unidade ?? 'g') : 'porção', kcal: s.kcal, proteina: s.proteina, carboidrato: s.carboidrato, gordura: s.gordura, fonte });
+}
+
+/** As palavras da busca que podem ir para a nuvem: so letras e numeros, sem acento, ate 4 de 2+ letras. */
+export function palavrasDaBuscaComum(busca) {
+  return [...new Set(semAcento(busca).replace(/[^a-z0-9]+/g, ' ').split(' ').filter((p) => p.length >= 2))].slice(0, 4);
+}
+
+/** O que veio da nuvem, conferido, como escolha da lista. Sai o que nao passa e o que ja aparece nos salvos. */
+export function comunsDaBusca(linhas, busca, salvos = []) {
+  const meus = new Set(salvos.map((s) => semAcento(s.nome)));
+  const vistos = new Set();
+  const ok = [];
+  for (const l of Array.isArray(linhas) ? linhas : []) {
+    const a = alimentoComum(l);
+    const id = typeof l?.id === 'string' && /^[0-9a-f-]{36}$/i.test(l.id) ? l.id : null;
+    if (!a || !id || meus.has(semAcento(a.nome))) continue;
+    const chave = `${semAcento(a.nome)}|${a.porcao}|${a.unidade}|${a.kcal}`;
+    if (vistos.has(chave)) continue;
+    vistos.add(chave);
+    ok.push({ ...a, id });
+  }
+  return melhores(ok, busca, (a) => a.nome, 8).map((a) => ({
+    origem: 'comum', id: a.id, nome: a.nome, base: a.porcao, unidade: a.unidade, medida: textoDaMedida(a.porcao, a.unidade), fonte: a.fonte,
+    macros: { kcal: a.kcal, proteina: a.proteina, carboidrato: a.carboidrato, gordura: a.gordura },
+  }));
+}
+
+/** A escolha da nuvem vira um alimento salvo da pessoa (fica em "Usados antes" e no PC). */
+export function salvoDoComum(e) {
+  const pesado = e.unidade === 'g' || e.unidade === 'ml';
+  return { nome: e.nome, quantidade: textoDaMedida(e.base, e.unidade), peso: e.unidade === 'porção' ? null : e.base, unidade: pesado ? e.unidade : e.unidade === 'porção' ? undefined : e.unidade, ...e.macros };
+}
+
 /**
  * O plano foi editado com a refeicao de hoje ja registrada alimento por alimento (26/11/2026: "nas refeicoes
  * eu cliquei em editar, editei mas n atualiza na roda"). O registrado e o que a pessoa comeu, entao ele so

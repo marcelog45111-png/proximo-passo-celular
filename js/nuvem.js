@@ -130,8 +130,31 @@ export class Nuvem {
       await this.renovar(sessao);
       return this.pedir(caminho, { method, body, prefer }, true);
     }
-    if (!r.ok) throw new ErroNuvem('outro', `A nuvem respondeu ${r.status}. Tente de novo em instantes.`);
+    if (!r.ok) {
+      const corpo = await lerJson(r);
+      // O gatilho do banco compartilhado recusa com P0001 e diz o limite (docs/supabase/alimentos-comuns.sql).
+      if (corpo.code === 'P0001' && typeof corpo.message === 'string') throw new ErroNuvem('limite', corpo.message.replace(/^limite: /, 'Limite: '));
+      if (r.status === 404 || corpo.code === 'PGRST205' || corpo.code === '42P01') throw new ErroNuvem('sem-tabela', 'O banco compartilhado ainda não existe nesta nuvem.');
+      throw new ErroNuvem('outro', `A nuvem respondeu ${r.status}. Tente de novo em instantes.`);
+    }
     return lerJson(r);
+  }
+
+  // ---- o banco de alimentos de todas as contas (26/11/2026, docs/supabase/alimentos-comuns.sql) ----
+  // Fora da cifra de proposito: todas as contas leem. So nome, porcao e macros; quem pos nao aparece.
+
+  /** `palavras` ja limpas (palavrasDaBuscaComum: so a-z e 0-9). Ate 20 linhas, sem conferir (quem chama confere). */
+  async buscarAlimentosComuns(palavras) {
+    const seguras = palavras.filter((p) => /^[a-z0-9]{2,40}$/.test(p)).slice(0, 4);
+    if (seguras.length === 0) return [];
+    const filtro = encodeURIComponent(`(${seguras.map((p) => `busca.ilike.*${p}*`).join(',')})`);
+    const linhas = await this.pedir(`/rest/v1/alimentos_comuns?select=id,nome,porcao,unidade,kcal,proteina,carboidrato,gordura,fonte&and=${filtro}&limit=20`);
+    return Array.isArray(linhas) ? linhas : [];
+  }
+
+  /** Poe um alimento (ja conferido por alimentoComum) no banco de todos. O mesmo de novo nao duplica. */
+  async compartilharAlimento(linha) {
+    await this.pedir('/rest/v1/alimentos_comuns', { method: 'POST', body: JSON.stringify(linha), prefer: 'return=minimal' });
   }
 
   async receber(desde, limite) {

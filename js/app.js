@@ -13,6 +13,7 @@ import {
   ATIVIDADES, buscarAlimentos, descricaoDaEscolha, escolhaDoItem, escolhaDoSalvo, estimarComIa, gravarItens, interpretarDieta, itemDoPlano, itemImportadoEm,
   itensDaRefeicao, lerAlimentoProprio, leituraDoPeso, lerRotulo, linhaDoConsumo, macrosDaEscolha, macrosNaQuantidade, novaRefeicao, OBJETIVOS, passoDe,
   pesosDoPeriodo, planoDaImportacao, prepararPlano, REFEICOES, registradoNoPlanoNovo, SEXOS, tendenciaDoPeso, totalDoPlanoDe,
+  comumDoSalvo, comunsDaBusca, palavrasDaBuscaComum, salvoDoComum,
 } from './dieta.js';
 import { abrirChave, configDaIa, conversar } from './garry.js';
 import * as movimento from './movimento.js';
@@ -2835,7 +2836,9 @@ function tirarComida(c) {
  */
 function escolherAlimento({ modo, refeicao = null, aoEscolher = null }) {
   const { resumo } = modo === 'dia' ? dietaDeHoje() : { resumo: null };
-  const est = { busca: '', escolha: null, quantidade: 0, refeicao, comPlano: true, proprio: false, ia: { lendo: false, erro: '', achados: [] } };
+  const est = { busca: '', escolha: null, quantidade: 0, refeicao, comPlano: true, proprio: false, ia: { lendo: false, erro: '', achados: [] },
+    // O banco de todas as contas (26/11/2026): as linhas da ultima busca e o aviso de compartilhar.
+    comuns: { de: '', linhas: [], lendo: false }, compartilhar: guardado.ler('compartilhar-alimentos', true) !== false, compartilhado: null };
   const corpo = h('div', { class: 'ali' });
   const d = folha(modo === 'plano' ? 'Alimento do plano' : 'Adicionar alimento', [corpo], {
     acao: {
@@ -2844,6 +2847,8 @@ function escolherAlimento({ modo, refeicao = null, aoEscolher = null }) {
         if (!est.escolha) { movimento.nega(corpo.querySelector('.ali-busca') ?? corpo); return false; }
         const macros = macrosDaEscolha(est.escolha, est.quantidade);
         if (est.escolha.origem === 'salvo') guardarSalvos([salvoDaEscolha(est.escolha)]); // sobe para o topo dos usados
+        // O de outra conta vira seu: aparece em "Usados antes", funciona sem internet e vai para o PC.
+        if (est.escolha.origem === 'comum') guardarSalvos([salvoDoComum(est.escolha)]);
         if (modo === 'plano') { aoEscolher?.(est.escolha, est.quantidade); return true; }
         registrarComida({ descricao: descricaoDaEscolha(est.escolha, est.quantidade), macros, refeicao: est.refeicao, comPlano: est.comPlano });
         if (est.refeicao) refeicaoAberta.add(est.refeicao);
@@ -2879,14 +2884,34 @@ function escolherAlimento({ modo, refeicao = null, aoEscolher = null }) {
     if (est.ia.erro) blocos.push(h('p', { class: 'ali-erro', role: 'alert', texto: est.ia.erro }));
     if (est.ia.achados.length > 0) blocos.push(h('p', { class: 'ed-titulo', texto: 'Calculado pela IA' }), est.ia.achados.map((s) => linha(escolhaDoSalvo(s))));
     if (salvos.length > 0) blocos.push(h('p', { class: 'ed-titulo', texto: est.busca ? 'Seus alimentos' : 'Usados antes' }), salvos.map(linha));
+    const comuns = est.busca && est.comuns.de === est.busca ? comunsDaBusca(est.comuns.linhas, est.busca, salvosDaConta()) : [];
+    if (comuns.length > 0) blocos.push(h('p', { class: 'ed-titulo', texto: 'De todas as contas' }), comuns.map(linha));
+    else if (est.comuns.lendo && est.busca) blocos.push(h('p', { class: 'discreto ali-nada', texto: 'Procurando nas outras contas…' }));
     if (tabela.length > 0) blocos.push(h('p', { class: 'ed-titulo', texto: 'Tabela' }), tabela.map(linha));
     if (taco.length > 0) blocos.push(h('p', { class: 'ed-titulo', texto: 'Tabela TACO · por 100 g' }), taco.map(linha));
-    if (est.busca && salvos.length + tabela.length + taco.length === 0 && est.ia.achados.length === 0) blocos.push(h('p', { class: 'discreto ali-nada', texto: `Nada com “${est.busca}” nas tabelas.` }));
+    if (est.busca && salvos.length + tabela.length + taco.length + comuns.length === 0 && est.ia.achados.length === 0 && !est.comuns.lendo) blocos.push(h('p', { class: 'discreto ali-nada', texto: `Nada com “${est.busca}” nas tabelas.` }));
     blocos.push(h('button', { class: 'ali-proprio', type: 'button', onclick: () => { est.proprio = true; if (!proprio.nome) proprio.nome = est.busca.trim(); desenharTudo(); } },
       icone('mais'), h('span', { texto: 'Alimento próprio' }), h('small', { texto: 'foto do rótulo, a IA ou você escreve' })));
     lista.replaceChildren(...blocos.flat());
   };
-  campo.addEventListener('input', () => { est.busca = campo.value; est.ia.erro = ''; desenharLista(); });
+  // A busca nas outras contas espera a pessoa parar de digitar (350 ms) e so vale para o texto de agora.
+  let relogioComuns = null;
+  const buscarComuns = () => {
+    clearTimeout(relogioComuns);
+    const busca = est.busca;
+    const palavras = palavrasDaBuscaComum(busca);
+    const nuvem = app.sinc?.d.nuvem;
+    if (palavras.length === 0 || !nuvem) { est.comuns = { de: busca, linhas: [], lendo: false }; return; }
+    est.comuns = { de: '', linhas: [], lendo: true };
+    relogioComuns = setTimeout(async () => {
+      let linhas = [];
+      try { linhas = await nuvem.buscarAlimentosComuns(palavras); } catch { linhas = []; } // sem internet ou sem a tabela: so as tabelas do aparelho
+      if (est.busca !== busca || !d.open) return;
+      est.comuns = { de: busca, linhas, lendo: false };
+      if (!est.escolha && !est.proprio) desenharLista();
+    }, 350);
+  };
+  campo.addEventListener('input', () => { est.busca = campo.value; est.ia.erro = ''; buscarComuns(); desenharLista(); });
 
   const calcularComIa = async () => {
     const ia = configDaIa(app.estado.config);
@@ -2907,8 +2932,25 @@ function escolherAlimento({ modo, refeicao = null, aoEscolher = null }) {
     }
   };
 
+  // ---- o banco de todas as contas ----
+  const compartilhar = async (salvo, fonte) => {
+    const linhaComum = salvo ? comumDoSalvo(salvo, fonte) : null;
+    const nuvem = app.sinc?.d.nuvem;
+    if (!linhaComum) { est.compartilhado = { erro: 'Esse alimento tem algum número estranho e não foi compartilhado. Confira as calorias e os macros.' }; return; }
+    if (!nuvem) { est.compartilhado = { erro: 'Entre na conta para compartilhar.' }; return; }
+    est.compartilhado = { lendo: true };
+    try {
+      await nuvem.compartilharAlimento(linhaComum);
+      est.compartilhado = { ok: true };
+    } catch (e) {
+      est.compartilhado = { erro: e instanceof ErroNuvem && e.tipo === 'limite' ? e.message : e instanceof ErroNuvem && e.tipo === 'sem-tabela' ? 'O banco de todas as contas ainda não foi ligado nesta nuvem.' : 'Sem conexão: não deu para compartilhar agora.' };
+    }
+    if (d.open && est.escolha) desenharTudo();
+  };
+
   // ---- a quantidade ----
   const escolher = (escolha) => {
+    est.compartilhado = null;
     est.escolha = escolha;
     est.quantidade = escolha.base;
     desenharTudo();
@@ -2949,6 +2991,17 @@ function escolherAlimento({ modo, refeicao = null, aoEscolher = null }) {
         h('div', { class: 'ali-total' }, kcal, h('small', { texto: 'kcal' }))),
       macros,
     ];
+    // Compartilhar um alimento seu que ainda nao esta no banco de todas as contas (26/11/2026).
+    if (e.origem === 'salvo') {
+      const c = est.compartilhado;
+      blocos.push(c?.ok ? h('p', { class: 'ali-ia-ok', role: 'status', texto: 'No banco de todas as contas: quem buscar acha.' })
+        : c?.lendo ? h('p', { class: 'discreto', role: 'status', texto: 'Compartilhando…' })
+          : h('div', { class: 'ali-compartilhar' },
+            c?.erro ? h('p', { class: 'ali-erro', role: 'alert', texto: c.erro }) : null,
+            h('button', { class: 'botao texto', type: 'button', onclick: () => compartilhar(salvoDaEscolha(e), 'manual') }, icone('mais'), ' Pôr no banco de todas as contas')));
+    } else if (e.origem === 'comum') {
+      blocos.push(h('p', { class: 'cardio-dica', texto: `De outra conta${e.fonte === 'rotulo' ? ', lido do rótulo' : e.fonte === 'ia' ? ', calculado pela IA' : ''}. Confira os números se for de marca.` }));
+    }
     if (modo === 'dia') {
       const opcoes = [[null, 'Fora do plano'], ...resumo.refeicoes.map((r) => [r.habitoId, r.titulo])];
       const destino = pilulas('ali-destino', 'Onde entra', opcoes, est.refeicao, (v) => { est.refeicao = v; desenharJunto(); });
@@ -2979,6 +3032,8 @@ function escolherAlimento({ modo, refeicao = null, aoEscolher = null }) {
     const novo = lista2[0];
     est.proprio = false;
     escolher(escolhaDoSalvo(novo));
+    guardado.gravar('compartilhar-alimentos', est.compartilhar);
+    if (est.compartilhar) compartilhar(novo, iaProprio.fonte ?? 'manual');
     return false; // fica aberta: agora e escolher a quantidade
   };
   const aviso = h('p', { class: 'ali-erro', role: 'alert' });
@@ -3011,6 +3066,7 @@ function escolherAlimento({ modo, refeicao = null, aoEscolher = null }) {
   const lerFotoDoRotulo = (arquivo) => comIa('rotulo', async (ia) => {
     const img = await prepararImagem(arquivo);
     const r = await lerRotulo(ia, img.url);
+    iaProprio.fonte = 'rotulo';
     preencher({ nome: proprio.nome.trim() || r.nome || '', quantidade: r.porcao, unidade: r.unidade, kcal: r.kcal, proteina: r.proteina, carboidrato: r.carboidrato, gordura: r.gordura });
   });
   const preencherPeloNome = () => comIa('nome', async (ia) => {
@@ -3021,6 +3077,7 @@ function escolherAlimento({ modo, refeicao = null, aoEscolher = null }) {
     const [item] = await estimarComIa(ia, pedido);
     if (!item) throw new Error('A IA não achou esse alimento. Escreva de outro jeito.');
     const peso = item.peso ?? null;
+    iaProprio.fonte = 'ia';
     preencher({ quantidade: peso ?? (Number.isFinite(qtd) && qtd > 0 ? qtd : 1), unidade: peso ? (item.unidade === 'ml' ? 'ml' : 'g') : proprio.unidade, kcal: item.kcal, proteina: item.proteina, carboidrato: item.carboidrato, gordura: item.gordura });
   });
   const painelProprio = () => {
@@ -3050,6 +3107,9 @@ function escolherAlimento({ modo, refeicao = null, aoEscolher = null }) {
         c('kcal', 'Calorias (kcal)', { inputmode: 'decimal' }), c('proteina', 'Proteína (g)', { inputmode: 'decimal' }),
         c('carboidrato', 'Carboidrato (g)', { inputmode: 'decimal' }), c('gordura', 'Gordura (g)', { inputmode: 'decimal' })),
       aviso,
+      h('label', { class: 'ali-partilha' },
+        h('input', { type: 'checkbox', checked: est.compartilhar ? true : null, onchange: (ev) => { est.compartilhar = ev.currentTarget.checked; } }),
+        h('span', {}, h('b', { texto: 'Compartilhar com todas as contas' }), h('small', { texto: 'só o nome e os números, sem dizer de quem' }))),
       h('button', { class: 'botao principal cheio', type: 'button', onclick: salvarProprio, texto: 'Salvar e escolher a quantidade' }),
       h('p', { class: 'cardio-dica', texto: 'Fica salvo nos seus alimentos, aqui e no computador.' }));
   };
