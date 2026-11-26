@@ -8,12 +8,43 @@
 // libera ou nao a carga do PROXIMO treino. As regras moram em treino.js: aqui e so tela.
 
 import { campoNumero, h, icone, numeroBr, selo, cargaReps } from './dom.js';
-import { intervaloAntes, METODOS, planoDeHoje, regraDaCarga, regraDaSerie, relogio, resultadoDoExercicio, veredito } from './treino.js';
+import { ateAProximaFase, cadenciaDaSerie, intervaloAntes, METODOS, momentoDaCadencia, planoDeHoje, regraDaCarga, regraDaSerie, relogio, resultadoDoExercicio, veredito } from './treino.js';
 import * as movimento from './movimento.js';
 
 const kg = (v) => `${numeroBr(v)} kg`;
 const CHANCE = { alta: 'Chance alta', media: 'Chance média', baixa: 'Chance baixa' };
 const reps = (n) => `${n} ${Math.abs(n) === 1 ? 'rep' : 'reps'}`;
+
+// O som da guia (26/11/2026): um AudioContext so, ligado no toque do "Comecar serie". No iPhone o som que
+// nasce fora de um toque fica mudo; criado no toque, os apitos do relogio depois tocam.
+let audio = null;
+function ligarSom() {
+  try {
+    audio ??= new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === 'suspended') audio.resume();
+  } catch {
+    audio = null;
+  }
+}
+const TONS = { sobe: 520, segura: 880, desce: 660, direto: 990, mais: 990 };
+function bip(tipo, vezes = 1) {
+  if (!audio) return;
+  try {
+    for (let k = 0; k < vezes; k += 1) {
+      const t = audio.currentTime + k * 0.18;
+      const o = audio.createOscillator();
+      const g = audio.createGain();
+      o.frequency.value = TONS[tipo] ?? 700;
+      g.gain.setValueAtTime(0.25, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + (tipo === 'segura' ? 0.3 : 0.14));
+      o.connect(g).connect(audio.destination);
+      o.start(t);
+      o.stop(t + 0.32);
+    }
+  } catch {
+    // sem som: a tela continua guiando
+  }
+}
 
 let aberto = null;
 /** A partida aberta agora (onde o descanso e a barra 3D devem aparecer), ou null. */
@@ -48,7 +79,7 @@ export function abrirJogo(partida, aoFechar) {
   let mudou = false;
   let relogioDoCarimbo = null;
   let relogioDaSerie = null;
-  let contando = null; // { i, desde, pausaEm, pausadoMs }: a serie com o relogio andando (ou pausado)
+  let contando = null; // { i, desde, pausaEm, pausadoMs, pulo }: a serie com o relogio andando (ou pausado); pulo = s que a guia adiantou
   // O descanso comeca quando a serie PARA, nao no "Feito" (16/11/2026, "a regra do cronometro ta
   // zoada"): o tempo de anotar as reps comia o descanso. Guarda de qual serie ele veio, para o Feito
   // nao comecar outro por cima.
@@ -214,7 +245,8 @@ export function abrirJogo(partida, aoFechar) {
       travar();
       o.pararDescanso();
       descansoDaSerie = null;
-      contando = { i, desde: Date.now(), pausaEm: null, pausadoMs: 0 };
+      contando = { i, desde: Date.now(), pausaEm: null, pausadoMs: 0, pulo: 0 };
+      ligarSom();
       mostrarPasso(i, 0);
     };
     // Pausa no meio da serie (16/11/2026, "nao tem pausa"): o relogio para e volta de onde estava.
@@ -353,22 +385,28 @@ export function abrirJogo(partida, aoFechar) {
       const pausado = contando.pausaEm !== null;
       corpo.dataset.pausado = pausado ? 'sim' : '';
       const tempo = h('b', { class: 'jogo-relogio', role: 'timer', 'aria-label': pausado ? 'Tempo da série, pausado' : 'Tempo da série' });
-      const tique = () => { tempo.textContent = relogio(decorrido(contando)); };
+      const cad = aquecendo ? null : cadenciaDaSerie(o.ex, { ...passo, alvo });
+      const guia = cad ? guiaDaCadencia(cad, alvo, valor.carga) : null;
+      const tique = () => {
+        tempo.textContent = relogio(decorrido(contando));
+        guia?.mostrar(decorrido(contando) + contando.pulo, !pausado);
+      };
       tique();
-      if (!pausado) relogioDaSerie = setInterval(tique, 250);
+      if (!pausado) relogioDaSerie = setInterval(tique, guia ? 100 : 250);
       trocarCorpo(
         titulo,
-        h('div', { class: 'jogo-contando' },
+        h('div', { class: `jogo-contando${guia ? ' com-guia' : ''}` },
+          guia?.el ?? null,
           // As repeticoes sao o numero grande enquanto a serie roda; o relogio vem embaixo, menor
           // (10/11/2026: 'a meta 13 reps grande pq ele ta escondendo'; depois 'é mais importante
           // quantas reps eu vou fazer do que o cronometro').
-          h('div', { class: 'jogo-alvo', 'data-ate': regra.ate },
+          guia ? null : h('div', { class: 'jogo-alvo', 'data-ate': regra.ate },
             h('span', { class: 'jogo-rotulo', texto: regra.ate === 'falha' ? 'Até a falha' : aquecendo ? 'Aquecimento' : 'Meta' }),
             h('b', {}, String(alvo.reps), h('small', { texto: ' reps' })),
             h('span', { class: 'jogo-alvo-carga', texto: `com ${kg(valor.carga)}` })),
           h('div', { class: 'jogo-tempo' }, h('span', { class: 'jogo-rotulo', texto: pausado ? 'Pausado' : 'Tempo da série' }), tempo),
-          tipoDaSerie(),
-          comoFazer),
+          guia ? null : tipoDaSerie(),
+          guia ? null : comoFazer),
         h('div', { class: 'jogo-controles' },
           h('button', { class: 'botao jogo-pausa', 'aria-pressed': pausado ? 'true' : 'false', onclick: pausar }, icone(pausado ? 'comecar' : 'pausa'), pausado ? 'Retomar' : 'Pausar'),
           h('button', { class: 'botao cheio jogo-feito jogo-parar', onclick: parar }, icone('parar'), 'Parar série')),
@@ -387,6 +425,54 @@ export function abrirJogo(partida, aoFechar) {
       acertarAoVivo();
     }
     if (direcao !== 0) movimento.passoEntrou(corpo, direcao);
+  }
+
+  /**
+   * A guia da isometria e do pico (26/11/2026): a palavra da vez (Sobe, Segura, Desce) bem grande, a contagem
+   * de quem segura, as reps em bolinhas e o que vem depois. Anda sozinha pelo relogio da serie e apita a cada
+   * troca; tocar nela pula para a proxima fase (quem subiu mais rapido nao espera o app).
+   */
+  function guiaDaCadencia(cad, alvo, carga) {
+    const etapa = h('span', { class: 'guia-etapa' });
+    const palavra = h('b', { class: 'guia-palavra' });
+    const conta = h('span', { class: 'guia-conta', 'aria-hidden': 'true' });
+    const pontos = h('span', { class: 'guia-pontos', 'aria-hidden': 'true' }, ...Array.from({ length: cad.reps }, () => h('i')));
+    const depois = h('span', { class: 'guia-depois' });
+    const iso = cad.depois === 'direto';
+    let seg = 0;
+    let ultima = null;
+    const el = h('button', {
+      class: 'guia', type: 'button', 'aria-live': 'polite', 'aria-label': 'Guia da série. Tocar pula para a próxima fase.',
+      onclick: () => {
+        if (!contando) return;
+        contando.pulo += ateAProximaFase(cad, decorrido(contando) + contando.pulo);
+        mostrar(decorrido(contando) + contando.pulo, contando.pausaEm === null);
+      },
+    }, etapa, palavra, conta, pontos, depois);
+    function mostrar(agora, tocar = true) {
+      seg = agora;
+      const m = momentoDaCadencia(cad, seg);
+      const chave = m.indice === -1 ? 'fim' : String(m.indice);
+      const tipo = m.fase?.tipo ?? cad.depois;
+      el.dataset.fase = tipo;
+      if (m.indice === -1) {
+        etapa.textContent = iso ? `${cad.reps} segurando: feitas` : `${cad.reps} de ${cad.reps} reps`;
+        palavra.textContent = iso ? 'Direto!' : 'Meta batida';
+        conta.textContent = iso ? String(alvo.reps) : '';
+        depois.textContent = iso ? `reps direto, sem soltar os ${kg(carga)}` : 'Mais uma se sair limpa. Depois, Parar série.';
+      } else {
+        etapa.textContent = `${iso ? 'Isometria' : 'Pico'} · rep ${m.fase.rep} de ${m.fase.de}`;
+        palavra.textContent = { sobe: 'Sobe', segura: 'Segura', desce: 'Desce' }[tipo];
+        conta.textContent = tipo === 'segura' ? String(Math.max(1, Math.ceil(m.resta - 1e-6))) : '';
+        depois.textContent = iso ? `Depois: ${alvo.reps} direto com ${kg(carga)}` : `Meta: ${alvo.reps} reps com ${kg(carga)}`;
+      }
+      [...pontos.children].forEach((p, k) => { p.dataset.estado = k < m.feitas ? 'feita' : k === m.feitas && m.indice !== -1 ? 'agora' : ''; });
+      if (chave !== ultima) {
+        if (ultima !== null && tocar) bip(tipo, m.indice === -1 ? 3 : 1);
+        ultima = chave;
+      }
+    }
+    return { el, mostrar };
   }
 
   /** O veredito da serie que acabou de ser feita, grande, em cima da barra. */

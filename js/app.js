@@ -12,7 +12,7 @@ import { guardarAlimentos, lerAlimentosSalvos, macrosDoItem, MEDIDAS, necessidad
 import {
   ATIVIDADES, buscarAlimentos, descricaoDaEscolha, escolhaDoItem, escolhaDoSalvo, estimarComIa, gravarItens, interpretarDieta, itemDoPlano, itemImportadoEm,
   itensDaRefeicao, lerAlimentoProprio, leituraDoPeso, lerRotulo, linhaDoConsumo, macrosDaEscolha, macrosNaQuantidade, novaRefeicao, OBJETIVOS, passoDe,
-  pesosDoPeriodo, planoDaImportacao, prepararPlano, REFEICOES, SEXOS, tendenciaDoPeso, totalDoPlanoDe,
+  pesosDoPeriodo, planoDaImportacao, prepararPlano, REFEICOES, registradoNoPlanoNovo, SEXOS, tendenciaDoPeso, totalDoPlanoDe,
 } from './dieta.js';
 import { abrirChave, configDaIa, conversar } from './garry.js';
 import * as movimento from './movimento.js';
@@ -3127,7 +3127,17 @@ function abrirPlanoDieta() {
         if (pronto.erro) { erro.textContent = pronto.erro; erro.scrollIntoView({ block: 'center' }); return false; }
         const texto = JSON.stringify(pronto.plano);
         if (!validarPlano(JSON.parse(texto))) { erro.textContent = 'O plano ficou com algum item estranho. Confira as quantidades.'; return false; }
+        // As refeicoes de hoje ja registradas alimento por alimento seguem o plano novo onde a pessoa comeu como
+        // no plano (26/11/2026, "editei mas n atualiza na roda"): sem isso a roda so mudava na refeicao marcada.
+        const dia = hoje();
+        const registradas = dietaDeHoje().resumo.refeicoes.filter((r) => r.comido.length > 0).map((r) => ({ r, antes: itensDaRefeicao(r) }));
         mudar((e) => definirConfig(e, 'planoAlimentar', texto));
+        const depois = dietaDeHoje().resumo.refeicoes;
+        for (const { r, antes } of registradas) {
+          const nova = depois.find((x) => x.habitoId === r.habitoId);
+          const seg = registradoNoPlanoNovo(antes, nova?.itensComMacros ?? []);
+          gravarRefeicao(r, dia, seg.itens, seg.extras, seg.apagar);
+        }
         desenhar();
       },
     },
@@ -3343,10 +3353,10 @@ function cartaoPeso({ dia, pesos, perfil }) {
 let toqueNaRefeicao = null; // o alimento que acabou de mudar (anima so ele)
 
 /** Grava a refeicao como `itens` diz (comi/nao comi e quanto), no formato do PC. */
-function gravarRefeicao(r, dia, itens, extras) {
+function gravarRefeicao(r, dia, itens, extras, apagarTambem = []) {
   const g = gravarItens(itens, extras);
   mudar((e) => {
-    for (const id of g.apagar) escrever(e, 'consumo_extra', [id], null);
+    for (const id of new Set([...g.apagar, ...apagarTambem])) escrever(e, 'consumo_extra', [id], null);
     for (const l of g.linhas) {
       const id = l.id ?? novoId();
       escrever(e, 'consumo_extra', [id], linhaDoConsumo({ id, dia, descricao: l.descricao, macros: l.macros, refeicao: r.habitoId }));

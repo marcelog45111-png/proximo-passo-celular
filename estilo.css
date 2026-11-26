@@ -1591,3 +1591,37 @@ div.cardio-item { grid-template-columns: minmax(0, 1fr) auto; cursor: default; }
 .ref-item-valor { min-width: 4.4ch; text-align: center; font-size: 0.8rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ref-item-valor[data-mudou="sim"] { color: var(--laranja); }
 .refeicao .ref-acoes .botao { white-space: nowrap; min-width: 0; }
+
+/* A guia da isometria e do pico (26/11/2026, "a serie que tem isometria ta muito ruim acompanhar"). Com a
+   carga na mao a pessoa so olha: a palavra da vez enorme, a cor dela (sobe verde, segura laranja, desce
+   ciano, direto verde cheio), a contagem de quem segura e as reps em bolinhas. Tocar pula a fase. */
+.guia {
+  display: grid; justify-items: center; gap: 6px; width: 100%; padding: clamp(14px, 2.6dvh, 22px) 16px; box-sizing: border-box;
+  border-radius: 24px; border: 0.5px solid var(--borda); background: var(--cartao); color: var(--texto); font: inherit;
+  --guia-cor: var(--tinta); transition: background-color 0.18s var(--facil);
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+.guia[data-fase="segura"] { --guia-cor: var(--laranja); background: color-mix(in srgb, var(--laranja) 12%, var(--cartao)); }
+.guia[data-fase="desce"] { --guia-cor: var(--ciano); }
+.guia[data-fase="direto"], .guia[data-fase="mais"] { --guia-cor: var(--tinta); background: color-mix(in srgb, var(--tinta) 14%, var(--cartao)); }
+.guia:active { transform: scale(0.985); }
+.guia-etapa { font-size: 0.9rem; font-weight: 650; color: var(--texto-2); font-variant-numeric: tabular-nums; }
+.guia-palavra {
+  font-family: var(--display); font-size: clamp(3.4rem, 10dvh, 5.2rem); line-height: 0.95; font-weight: 800;
+  text-transform: uppercase; letter-spacing: 0.01em; color: var(--guia-cor);
+}
+.guia-conta {
+  min-height: 1em; font-family: var(--numero); font-size: clamp(2.6rem, 7dvh, 3.6rem); line-height: 1; font-weight: 800;
+  font-variant-numeric: tabular-nums; color: var(--guia-cor);
+}
+.guia-conta:empty { display: none; }
+.guia-pontos { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; max-width: 260px; }
+.guia-pontos i { width: 12px; height: 12px; border-radius: 50%; background: var(--cartao-3); transition: background-color 0.2s, transform 0.2s var(--facil); }
+.guia-pontos i[data-estado="feita"] { background: var(--tinta); }
+.guia-pontos i[data-estado="agora"] { background: var(--guia-cor); transform: scale(1.35); }
+.guia-depois { font-size: 0.95rem; color: var(--texto-2); text-align: center; text-wrap: balance; }
+.jogo-corpo[data-fase="contando"] .jogo-contando.com-guia { gap: clamp(10px, 2dvh, 18px); }
+.jogo-contando.com-guia .jogo-tempo { padding: 6px 20px 8px; }
+.jogo-contando.com-guia .jogo-relogio { font-size: 1.6rem !important; }
+.jogo-corpo[data-pausado="sim"] .guia { opacity: 0.55; }
+@media (prefers-reduced-motion: reduce) { .guia, .guia-pontos i { transition: none; } .guia:active { transform: none; } }

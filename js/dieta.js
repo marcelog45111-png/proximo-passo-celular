@@ -327,6 +327,35 @@ export function gravarItens(itens, extras) {
   return { marcar: true, linhas, apagar: existentes.filter((id) => !ficam.has(id)) };
 }
 
+/**
+ * O plano foi editado com a refeicao de hoje ja registrada alimento por alimento (26/11/2026: "nas refeicoes
+ * eu cliquei em editar, editei mas n atualiza na roda"). O registrado e o que a pessoa comeu, entao ele so
+ * segue o plano novo onde ela comeu COMO NO PLANO: o mesmo alimento (mesmo id) com a quantidade do plano
+ * passa a ter a quantidade nova; o que saiu do plano sai do registrado; o que entrou entra como comido so se
+ * a refeicao inteira tinha sido comida como no plano. Quantidade mexida a mao e alimento fora do plano ficam.
+ * antes: itensDaRefeicao(r) com o plano velho; novos: os itensComMacros da refeicao no plano novo ([] se ela
+ * saiu do plano). Devolve { itens, extras } para gravarItens e `apagar`: as linhas que saem alem das dele.
+ */
+export function registradoNoPlanoNovo(antes, novos) {
+  const comoNoPlano = (x) => x.comeu && Math.abs(x.quantidade - x.item.quantidade) < 1e-9;
+  const tudoComoNoPlano = antes.itens.length > 0 && antes.extras.length === 0 && antes.itens.every(comoNoPlano);
+  const porId = new Map(antes.itens.map((x) => [x.item.id, x]));
+  const itens = novos.map((item) => {
+    const velho = porId.get(item.id);
+    if (!velho) return { item, linha: null, comeu: tudoComoNoPlano, quantidade: item.quantidade };
+    const mexido = velho.comeu && !comoNoPlano(velho) && velho.item.unidade === item.unidade;
+    return { item, linha: velho.linha, comeu: velho.comeu, quantidade: mexido ? velho.quantidade : item.quantidade };
+  });
+  const ficam = new Set(novos.map((i) => i.id));
+  const extras = [...antes.extras];
+  const apagar = [];
+  for (const x of antes.itens) {
+    if (ficam.has(x.item.id) || !x.linha) continue;
+    if (comoNoPlano(x)) apagar.push(x.linha.id); else extras.push(x.linha);
+  }
+  return { itens, extras, apagar };
+}
+
 // ---------- a IA le a dieta e o rotulo ----------
 
 /** Um pedido ao provedor da pessoa (texto e, se houver, imagens). Devolve o texto da resposta. */

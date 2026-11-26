@@ -24,7 +24,7 @@ export const INSTRUCAO_IMPORTAR = [
   'Voce le treinos de musculacao escritos por pessoas (prints, fotos de fichas, tabelas, mensagens de WhatsApp, anotacoes) e devolve SO um JSON, sem texto antes ou depois.',
   'Regra principal: transcreva o que esta escrito. NUNCA invente series, repeticoes, cargas, descanso ou exercicios que nao aparecem. O que nao estiver escrito fica null.',
   'Formato:',
-  '{"legivel": true|false, "problema": null|"o que impediu a leitura", "dias": [{"diaSemana": 0-6|null (0 domingo, 1 segunda ... 6 sabado; null se o treino nao diz o dia, como "Treino A"), "nome": "nome do treino como escrito, ex. Peito e ombros ou Treino A", "nota": "observacoes gerais do dia"|null, "exercicios": [{"nome": "nome do exercicio como escrito, corrigindo so erro de digitacao obvio", "series": numero de series de TRABALHO|null, "faixa": {"min": n, "max": n}|null (meta de repeticoes: "8-12" = 8 e 12; "12" = 12 e 12), "repsFeitas": [reps de cada serie ja feita]|null, "cargas": [carga em kg de cada serie de trabalho, na ordem]|null, "aquecimento": [{"carga": kg|null, "reps": n}], "descansoS": segundos|null, "rir": "texto"|null, "rpe": "texto"|null, "metodo": "drop"|"restpause"|"myo"|"fst7"|null, "tecnica": "outra tecnica escrita (bi-set com X, cluster, parciais...)"|null, "nota": "execucao, progressao, observacoes"|null, "confianca": "alta"|"media"|"baixa"}]}]}',
+  '{"legivel": true|false, "problema": null|"o que impediu a leitura", "dias": [{"diaSemana": 0-6|null (0 domingo, 1 segunda ... 6 sabado; null se o treino nao diz o dia, como "Treino A"), "nome": "nome do treino como escrito, ex. Peito e ombros ou Treino A", "nota": "observacoes gerais do dia"|null, "exercicios": [{"nome": "nome do exercicio como escrito, corrigindo so erro de digitacao obvio", "series": numero de series de TRABALHO|null, "faixa": {"min": n, "max": n}|null (meta de repeticoes: "8-12" = 8 e 12; "12" = 12 e 12), "repsFeitas": [reps de cada serie ja feita]|null, "cargas": [carga em kg de cada serie de trabalho, na ordem]|null, "aquecimento": [{"carga": kg|null, "reps": n}], "descansoS": segundos|null, "rir": "texto"|null, "rpe": "texto"|null, "metodo": "drop"|"restpause"|"myo"|"fst7"|"falha"|"pico"|"iso"|null, "tecnica": "outra tecnica escrita (bi-set com X, cluster, parciais...)"|null, "nota": "execucao, progressao, observacoes"|null, "confianca": "alta"|"media"|"baixa"}]}]}',
   'Detalhes:',
   '- Uma entrada por exercicio, na ordem em que aparece. Nao repita o mesmo exercicio duas vezes por ter visto em duas imagens.',
   '- "3x8-12 30kg" = series 3, faixa 8 a 12, cargas [30,30,30]. "4x10 40/35/30/25" = cargas diferentes por serie, na ordem. Carga so se estiver escrita.',
@@ -32,7 +32,7 @@ export const INSTRUCAO_IMPORTAR = [
   '- Meta de repeticoes (o que se busca, como 8-12) vai em faixa. Repeticoes ja feitas (um registro, como "40kg: 12, 10, 9") vao em repsFeitas com as cargas; nao confunda as duas.',
   '- Descanso escrito ("descanso 2 min", "90s") vale para os exercicios do bloco/dia onde aparece. Converta para segundos.',
   '- RIR/RPE escritos para um grupo de exercicios ("RIR 1-2 nos compostos") vao em cada exercicio a que se aplicam.',
-  '- Drop set, rest-pause, myo-reps e FST-7 vao em metodo; outras tecnicas (bi-set, tri-set, cluster, parciais, isometria) vao em tecnica.',
+  '- Drop set, rest-pause, myo-reps, FST-7, ate a falha, pico de contracao e isometria vao em metodo; outras tecnicas (bi-set, tri-set, cluster, parciais) vao em tecnica.',
   '- Se a imagem estiver ilegivel ou nao for um treino, devolva legivel false e diga o problema. Se so uma parte estiver ilegivel, leia o resto e marque confianca "baixa" no que ficou duvidoso.',
   '- Treino dividido em dias (segunda a sabado, A/B/C, dia 1/2/3) vira um item em "dias" para cada um.',
 ].join('\n');
@@ -92,7 +92,7 @@ function lerFaixa(v) {
   return n === null ? null : { min: n, max: n };
 }
 
-const METODOS_LIDOS = { drop: 'drop', dropset: 'drop', 'drop-set': 'drop', restpause: 'restpause', 'rest-pause': 'restpause', myo: 'myo', 'myo-reps': 'myo', myoreps: 'myo', fst7: 'fst7', 'fst-7': 'fst7' };
+const METODOS_LIDOS = { drop: 'drop', dropset: 'drop', 'drop-set': 'drop', restpause: 'restpause', 'rest-pause': 'restpause', myo: 'myo', 'myo-reps': 'myo', myoreps: 'myo', fst7: 'fst7', 'fst-7': 'fst7', falha: 'falha', ateafalha: 'falha', pico: 'pico', picodecontracao: 'pico', isometria: 'iso' };
 
 function lerExercicioImportado(e) {
   const nome = textoOuNull(e?.nome, 80);

@@ -28,6 +28,10 @@ export const METODOS = {
   iso: { nome: 'Isometria + direta', resumo: '5 reps segurando 3 s no pico e, sem soltar a carga, as reps direto. Conta como uma série; anote as diretas.', rotulo: 'Séries', series: 3, faixa: { min: 8, max: 10 }, isoReps: 5, isoS: 3 },
   altsim: { nome: 'Alternado + simultâneo', resumo: 'Metade das reps alternando os braços (cada lado conta 1) e a outra metade com os dois juntos, sem parar.', rotulo: 'Séries', series: 4, faixa: { min: 12, max: 16 } },
   piramide: { nome: 'Pirâmide', resumo: '15, 12, 10 e 8 reps, subindo a carga a cada série. Cada degrau tem a sua carga e sobe sozinho.', rotulo: 'Séries', series: 4, faixa: { min: 8, max: 15 } },
+  // 26/11/2026: "ta faltando exercicio de falha, e pico de contracao". A conta da carga e a da serie comum
+  // (o teto em todas as series); muda o que a tela pede durante a serie.
+  falha: { nome: 'Até a falha', resumo: 'Todas as séries até não sair mais nenhuma rep limpa. Anote todas as que saíram.', rotulo: 'Séries', series: 3 },
+  pico: { nome: 'Pico de contração', resumo: 'Em cada rep: sobe, segura 2 s no pico apertando o músculo e desce devagar. O app guia o ritmo.', rotulo: 'Séries', series: 3, faixa: { min: 10, max: 12 }, picoS: 2 },
 };
 
 /** A meta de cada degrau da piramide: 15, 12, 10, 8 e, se houver mais, 6. */
@@ -351,6 +355,8 @@ export function regraDaCarga(exercicio) {
   if (exercicio.metodo === 'drop') return `${faixa.max} em todas as ${n} séries (os drops não contam)`;
   if (exercicio.metodo === 'piramide') return 'as reps de cada degrau (15, 12, 10, 8): cada degrau sobe a carga sozinho';
   if (exercicio.metodo === 'iso') return `${faixa.max} diretas em todas as ${n} séries, depois das ${METODOS.iso.isoReps} segurando`;
+  if (exercicio.metodo === 'pico') return `${faixa.max} em todas as ${n} séries, segurando ${METODOS.pico.picoS} s no pico em cada rep`;
+  if (exercicio.metodo === 'falha') return `${faixa.max} em todas as ${n} séries, cada uma até a falha`;
   return n === 1 ? `${faixa.max} na série` : `${faixa.max} em todas as ${n} séries`;
 }
 
@@ -590,6 +596,8 @@ export function regraDaSerie(exercicio, passo, proximo = null) {
   }
   if (exercicio.metodo === 'fst7') return { ate: 'meta', curto: 'Até a meta', durante: `Mesma carga nas 7 séries, descanso curto entre elas${nota}.` };
   if (exercicio.metodo === 'iso') return { ate: 'meta', curto: 'Iso + direta', durante: `${METODOS.iso.isoReps} reps segurando ${METODOS.iso.isoS} s no pico e, sem soltar, ${passo.alvo.reps} direto${nota}.` };
+  if (exercicio.metodo === 'falha') return { ate: 'falha', curto: 'Até a falha', durante: `Vá até não sair mais nenhuma rep limpa e anote todas${nota}.` };
+  if (exercicio.metodo === 'pico') return { ate: 'meta', curto: `Pico ${METODOS.pico.picoS} s`, durante: `Cada rep: sobe, segura ${METODOS.pico.picoS} s no pico apertando e desce devagar${nota}.` };
   if (exercicio.metodo === 'altsim') return { ate: 'meta', curto: 'Alt + junto', durante: `Metade alternando (cada lado conta 1), metade com os dois juntos, sem parar${nota}.` };
   if (exercicio.metodo === 'piramide') return { ate: 'meta', curto: 'Pirâmide', durante: `Degrau de ${passo.alvo.reps}: carga mais pesada que a anterior${nota}.` };
   // Serie comum: a meta ja esta no cartao; aqui so a nota do exercicio, se houver.
@@ -597,6 +605,49 @@ export function regraDaSerie(exercicio, passo, proximo = null) {
 }
 
 export const DESCANSOS = [45, 60, 90, 120, 150, 180, 240, 300];
+
+/**
+ * A cadencia guiada (26/11/2026, "a serie que tem isometria ta muito ruim acompanhar"). Com a carga na mao
+ * nao da para tocar no celular, entao o app conta o ritmo pelo relogio da serie (o mesmo do Comecar, que ja
+ * respeita a pausa) e apita a cada troca:
+ *  - isometria + direta: 5 reps de sobe / segura 3 s / desce; depois, sem soltar, as reps direto (sem ritmo);
+ *  - pico de contracao: cada rep da meta com sobe / segura 2 s / desce devagar; depois, mais se der.
+ * Aquecimento, drop e mini nao tem guia. -> null ou { fases: [{ tipo, s, rep, de }], reps, depois, total }
+ * tipo 'sobe' | 'segura' | 'desce'; depois 'direto' (iso) ou 'mais' (pico); total = segundos das fases.
+ */
+export const RITMO = { iso: { sobe: 1.5, desce: 1.5 }, pico: { sobe: 1, desce: 2 } };
+
+export function cadenciaDaSerie(exercicio, passo) {
+  if (!passo || passo.t) return null;
+  const m = exercicio.metodo;
+  if (m !== 'iso' && m !== 'pico') return null;
+  const reps = m === 'iso' ? METODOS.iso.isoReps : Math.max(1, passo.alvo?.reps ?? faixaDe(exercicio).max);
+  const segura = m === 'iso' ? METODOS.iso.isoS : METODOS.pico.picoS;
+  const fases = [];
+  for (let rep = 1; rep <= reps; rep += 1) {
+    fases.push({ tipo: 'sobe', s: RITMO[m].sobe, rep, de: reps });
+    fases.push({ tipo: 'segura', s: segura, rep, de: reps });
+    fases.push({ tipo: 'desce', s: RITMO[m].desce, rep, de: reps });
+  }
+  return { fases, reps, depois: m === 'iso' ? 'direto' : 'mais', total: fases.reduce((t, f) => t + f.s, 0) };
+}
+
+/** Onde a cadencia esta aos `seg` segundos: { indice (-1 = acabou), fase, resta (s ate a proxima troca), feitas }. */
+export function momentoDaCadencia(cadencia, seg) {
+  let t = Math.max(0, seg);
+  for (let i = 0; i < cadencia.fases.length; i += 1) {
+    const f = cadencia.fases[i];
+    if (t < f.s) return { indice: i, fase: f, resta: f.s - t, feitas: f.rep - 1 };
+    t -= f.s;
+  }
+  return { indice: -1, fase: null, resta: 0, feitas: cadencia.reps };
+}
+
+/** Quanto falta, aos `seg`, para comecar a fase seguinte (o toque na guia pula para ela). */
+export function ateAProximaFase(cadencia, seg) {
+  const m = momentoDaCadencia(cadencia, seg);
+  return m.indice === -1 ? 0 : m.resta;
+}
 
 /** O intervalo antes do proximo passo (null = acabou o exercicio). segundos null = sem cronometro. */
 export function intervaloAntes(proximo, exercicio = null) {
