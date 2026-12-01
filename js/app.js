@@ -8,7 +8,7 @@ import {
   completoNaSessao, FAIXA_PADRAO, INTENSIDADES_DO_CARDIO, resumoDoCardio, faixaDe, lerPlanoTreino, lerSessao, METODOS, NOMES_DOS_DIAS, novoId, planoDeHoje, quandoRelativo, regraDaCarga, relogio, DESCANSOS, treinoComAquecimento, MUSCULOS, grupoDoExercicio, analiseDoExercicio, seriesDeTrabalho, ajusteEntreSeries,
   gruposDeBiset, proximoNoBiset, passoDeCarga, progressao, resultadoDoExercicio, roteiro, planilhaSemanal, resumoDaSemana, trajetoriaDoExercicio, sessoesDoConfig, SIGLAS_DOS_DIAS, sugestao, textoDasSeries, treinoDoDia, ultimaVez, veredito, volume,
 } from './treino.js';
-import { guardarAlimentos, lerAlimentosSalvos, macrosDoItem, MEDIDAS, necessidadeDiaria, PLANO_PADRAO, PERFIL_PADRAO, resumoNutricional, textoDaMedida, validarPerfil, validarPlano } from './gerado/nutricao.js';
+import { comidoAjustado, guardarAlimentos, lerAlimentosSalvos, quantidadeDoComido, macrosDoItem, MEDIDAS, necessidadeDiaria, PLANO_PADRAO, PERFIL_PADRAO, resumoNutricional, textoDaMedida, validarPerfil, validarPlano } from './gerado/nutricao.js';
 import {
   ATIVIDADES, buscarAlimentos, descricaoDaEscolha, escolhaDoItem, escolhaDoSalvo, estimarComIa, gravarItens, interpretarDieta, itemDoPlano, itemImportadoEm,
   itensDaRefeicao, lerAlimentoProprio, leituraDoPeso, lerRotulo, linhaDoConsumo, macrosDaEscolha, macrosNaQuantidade, novaRefeicao, OBJETIVOS, passoDe,
@@ -2789,6 +2789,11 @@ function ligarDieta(tela) {
   if (peso) movimento.contar(peso, 'peso-numero', Number(peso.dataset.pesoNumero), (v) => numeroBr(Math.round(v * 10) / 10));
   movimento.pesoEntrou(tela.querySelector('.peso-grafico'), `${dietaUi.periodo}`);
   for (const g of tela.querySelectorAll('.peso-cartao .ed-chips')) movimento.pilulaDosChips(g, g.dataset.chave);
+  for (const a of tela.querySelectorAll('[data-ref-anel]')) {
+    const c = a.querySelector('.cheio');
+    movimento.anel(c, Number(c.dataset.volta), Number(c.dataset.fracao), `ref-anel-${a.dataset.refAnel}`);
+  }
+  ligarRefeicoes(tela);
 }
 
 // ---------- registrar o que comeu ----------
@@ -3411,6 +3416,7 @@ function cartaoPeso({ dia, pesos, perfil }) {
 // e um toque (comi / nao comi) com a quantidade de hoje; "Comi tudo" continua para o dia normal.
 
 let toqueNaRefeicao = null; // o alimento que acabou de mudar (anima so ele)
+let puloNaRefeicao = 0; // para onde o numero pula (+1 subiu, -1 desceu)
 
 /** Grava a refeicao como `itens` diz (comi/nao comi e quanto), no formato do PC. */
 function gravarRefeicao(r, dia, itens, extras, apagarTambem = []) {
@@ -3428,45 +3434,128 @@ function gravarRefeicao(r, dia, itens, extras, apagarTambem = []) {
   });
 }
 
+// A refeicao refeita (01/12/2026). Pedido: "as ref do celular ta muito feia ainda, ainda n da pra ajustar
+// tudo certinho, ta pouco interativo". Antes o nome cortava quando a quantidade aparecia, o - e o + eram
+// pequenos, nao dava para digitar os gramas nem ajustar antes de marcar. Agora cada alimento tem uma linha so
+// para a quantidade (botoes de 44 pt e o numero digitavel); mexer num alimento nao marcado ja marca; a porcao
+// de tudo (1/2, 1x, 1 1/2, 2x) muda a refeicao de uma vez. As contas continuam as do dieta.js (gravarItens).
+
+/** A unidade escrita do jeito da quantidade: "fatias" com 2, "fatia" com 1, "g" sempre. */
+const unidadeEscrita = (q, unidade) => textoDaMedida(q, unidade).replace(/^[\d.,]+\s*/, '');
+
+/** O passo de quantidade: −, + e o numero digitado (vale para o plano e para o que entrou a mais). */
+function passoDeQuantidade({ valor, unidade, nome, apagado = false, aoMudar }) {
+  const campo = h('input', {
+    class: 'ref-qtd-valor', inputmode: 'decimal', enterkeyhint: 'done', value: numeroBr(valor), 'aria-label': `Quantidade de ${nome} em ${unidade}`,
+  });
+  campo.addEventListener('focus', () => campo.select());
+  campo.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') campo.blur(); });
+  campo.addEventListener('change', () => {
+    const v = Number(String(campo.value).replace(',', '.'));
+    if (!Number.isFinite(v) || v < 0 || v > 5000) { campo.value = numeroBr(valor); movimento.nega(campo); return; }
+    aoMudar(Math.round(v * 10) / 10, 0);
+  });
+  const mexer = (sinal) => {
+    const passo = passoDe(unidade, valor);
+    const novo = Math.round(Math.max(0, Math.round((valor + sinal * passo) / passo) * passo) * 10) / 10;
+    aoMudar(Math.min(5000, novo), sinal);
+  };
+  return h('div', { class: `ref-qtd${apagado ? ' apagado' : ''}` },
+    h('button', { class: 'ref-qtd-botao', type: 'button', 'aria-label': `Menos ${nome}`, onclick: () => mexer(-1) }, icone('menos')),
+    h('label', { class: 'ref-qtd-campo' }, campo, h('span', { class: 'ref-qtd-unidade', texto: unidadeEscrita(valor, unidade) })),
+    h('button', { class: 'ref-qtd-botao', type: 'button', 'aria-label': `Mais ${nome}`, onclick: () => mexer(1) }, icone('mais')));
+}
+
+const PORCOES = [[0.5, '½'], [1, '1×'], [1.5, '1½'], [2, '2×']];
+
 function corpoDaRefeicao(r, dia) {
   const { itens, extras } = itensDaRefeicao(r);
-  const aplicar = (novos, chave) => { toqueNaRefeicao = chave; gravarRefeicao(r, dia, novos, extras); refeicaoAberta.add(r.habitoId); refeicaoFechada.delete(r.habitoId); desenhar(); };
+  const aplicar = (novos, chave, pulo = 0) => {
+    toqueNaRefeicao = chave;
+    puloNaRefeicao = pulo;
+    gravarRefeicao(r, dia, novos, extras);
+    refeicaoAberta.add(r.habitoId); refeicaoFechada.delete(r.habitoId);
+    desenhar();
+  };
   const comidos = itens.filter((x) => x.comeu);
   const linhas = itens.map((x, k) => {
     const chave = `${r.habitoId}:${x.item.id}`;
     const m = macrosNaQuantidade(x.item, x.quantidade);
     const alternar = () => aplicar(itens.map((y, j) => (j === k ? { ...y, comeu: !y.comeu, quantidade: y.comeu ? y.item.quantidade : y.quantidade } : y)), chave);
-    const mexer = (sinal) => {
-      const passo = passoDe(x.item.unidade, x.quantidade);
-      const novo = Math.round(Math.max(passo, Math.round((x.quantidade + sinal * passo) / passo) * passo) * 10) / 10;
-      aplicar(itens.map((y, j) => (j === k ? { ...y, quantidade: Math.min(5000, novo) } : y)), chave);
-    };
+    const trocarQtd = (q, sinal) => aplicar(itens.map((y, j) => (j === k ? { ...y, comeu: q > 0, quantidade: q > 0 ? q : y.item.quantidade } : y)), chave, sinal);
     const mudou = x.comeu && Math.abs(x.quantidade - x.item.quantidade) > 1e-9;
-    const li = h('li', { class: 'ref-item', 'data-comeu': x.comeu ? 'sim' : 'nao', 'data-toque': toqueNaRefeicao === chave ? 'sim' : null },
+    return h('li', { class: 'ref-item', 'data-comeu': x.comeu ? 'sim' : 'nao', 'data-chave': chave, 'data-toque': toqueNaRefeicao === chave ? 'sim' : null },
       h('button', { class: 'ref-item-toque', type: 'button', 'aria-pressed': String(x.comeu), 'aria-label': `Comi ${x.item.nome}`, onclick: alternar },
         h('span', { class: 'ref-check', 'aria-hidden': 'true' }, icone('check')),
         h('span', { class: 'ref-item-texto' },
           h('span', { class: 'ref-item-nome', texto: x.item.nome }),
-          h('span', { class: 'ref-item-sub', texto: x.comeu
-            ? `${n0(m.kcal)} kcal · ${numeroBr(m.proteina)} g P`
-            : `${textoDaMedida(x.quantidade, x.item.unidade)} · ${n0(m.kcal)} kcal · ${numeroBr(m.proteina)} g P` }))),
-      x.comeu ? h('div', { class: 'ref-item-qtd' },
-        h('button', { class: 'pl-mini', type: 'button', 'aria-label': `Menos ${x.item.nome}`, onclick: () => mexer(-1) }, icone('menos')),
-        h('span', { class: 'ref-item-valor', 'data-mudou': mudou ? 'sim' : null, texto: textoDaMedida(x.quantidade, x.item.unidade) }),
-        h('button', { class: 'pl-mini', type: 'button', 'aria-label': `Mais ${x.item.nome}`, onclick: () => mexer(1) }, icone('mais'))) : null);
-    return li;
+          h('span', { class: 'ref-item-sub', texto: `${numeroBr(m.proteina)} P · ${numeroBr(m.carboidrato)} C · ${numeroBr(m.gordura)} G` }))),
+      h('span', { class: 'ref-item-kcal' }, h('b', { texto: n0(m.kcal) }), h('small', { texto: 'kcal' })),
+      h('div', { class: 'ref-item-ajuste' },
+        passoDeQuantidade({ valor: x.quantidade, unidade: x.item.unidade, nome: x.item.nome, apagado: !x.comeu, aoMudar: trocarQtd }),
+        mudou ? h('button', { class: 'ref-plano', type: 'button', onclick: () => trocarQtd(x.item.quantidade, x.item.quantidade > x.quantidade ? 1 : -1) },
+          h('span', { texto: `plano ${textoDaMedida(x.item.quantidade, x.item.unidade)}` }), h('small', { texto: 'voltar' })) : null));
   });
-  const extrasLi = extras.map((c) => h('li', { class: 'ref-item ref-item-extra', 'data-comeu': 'sim' },
-    h('span', { class: 'ref-item-toque ref-item-fixo' },
-      h('span', { class: 'ref-check ref-check-mais', 'aria-hidden': 'true' }, icone('mais')),
-      h('span', { class: 'ref-item-texto' }, h('span', { class: 'ref-item-nome', texto: quantidadeOuNome(c.descricao).nome }),
-        h('span', { class: 'ref-item-sub', texto: `${quantidadeOuNome(c.descricao).resto}${n0(c.kcal)} kcal · ${numeroBr(c.proteina)} g P · fora do plano` }))),
-    h('div', { class: 'ref-item-qtd' }, h('button', { class: 'pl-mini pl-tirar', type: 'button', 'aria-label': `Tirar ${c.descricao}`, onclick: () => { tirarComida(c); desenhar(); } }, icone('fechar')))));
 
-  const somaComida = r.feita ? r.totais : null;
-  const resumoTexto = r.pulada ? 'Você marcou que pulou.'
-    : r.feita ? `Comeu ${n0(somaComida.kcal)} de ${n0(r.planejado.kcal)} kcal · ${n0(somaComida.proteina)} g P`
-      : itens.length > 0 ? `Toque no que você comeu · plano ${n0(r.planejado.kcal)} kcal · ${n0(r.planejado.proteina)} g P` : 'Nada no plano desta refeição.';
+  // O que entrou a mais (do "+ Alimento"): ajusta a quantidade na propria linha (comidoAjustado, como no PC).
+  const extrasLi = extras.map((c) => {
+    const q = quantidadeDoComido(c.descricao);
+    const chave = `${r.habitoId}:extra:${c.id}`;
+    const ajustar = (para, sinal) => {
+      toqueNaRefeicao = chave; puloNaRefeicao = sinal;
+      if (para <= 0) { tirarComida(c); desenhar(); return; }
+      const novo = comidoAjustado(c, para);
+      if (!novo) return;
+      mudar((e) => {
+        const linha = e.consumo[Object.keys(e.consumo).find((k) => e.consumo[k].id === c.id)];
+        if (!linha) return;
+        escrever(e, 'consumo_extra', [c.id], { ...linha, descricao: novo.descricao, kcal: novo.kcal, proteina: novo.proteina, carboidrato: novo.carboidrato, gordura: novo.gordura });
+      });
+      desenhar();
+    };
+    return h('li', { class: 'ref-item ref-item-extra', 'data-comeu': 'sim', 'data-chave': chave, 'data-toque': toqueNaRefeicao === chave ? 'sim' : null },
+      h('span', { class: 'ref-item-toque ref-item-fixo' },
+        h('span', { class: 'ref-check ref-check-mais', 'aria-hidden': 'true' }, icone('mais')),
+        h('span', { class: 'ref-item-texto' },
+          h('span', { class: 'ref-item-nome', texto: q.nome }),
+          h('span', { class: 'ref-item-sub', texto: `a mais · ${numeroBr(c.proteina)} P · ${numeroBr(c.carboidrato)} C · ${numeroBr(c.gordura)} G` }))),
+      h('span', { class: 'ref-item-kcal' }, h('b', { texto: n0(c.kcal) }), h('small', { texto: 'kcal' })),
+      h('div', { class: 'ref-item-ajuste' },
+        passoDeQuantidade({ valor: q.valor, unidade: q.unidade, nome: q.nome, aoMudar: ajustar }),
+        h('button', { class: 'ref-tirar', type: 'button', 'aria-label': `Tirar ${q.nome}`, onclick: () => { tirarComida(c); desenhar(); } }, icone('fechar'), h('span', { texto: 'Tirar' }))));
+  });
+
+  // A barra da refeicao: quanto ja foi do plano dela, com os tres macros.
+  const soma = r.feita ? r.totais : { kcal: 0, proteina: 0, carboidrato: 0, gordura: 0 };
+  const plano = r.planejado.kcal;
+  const fracao = plano > 0 ? Math.min(1.25, soma.kcal / plano) : soma.kcal > 0 ? 1 : 0;
+  const dif = Math.round(soma.kcal - plano);
+  const titulo = r.pulada ? 'Você pulou esta refeição'
+    : !r.feita ? (itens.length > 0 ? 'Toque no que você comeu' : 'Nada no plano desta refeição')
+      : Math.abs(dif) < 15 ? 'Como no plano'
+        : dif > 0 ? `${n0(dif)} kcal acima do plano` : `${n0(-dif)} kcal abaixo do plano`;
+  const barra = h('div', { class: 'ref-barra', role: 'status' },
+    h('div', { class: 'ref-barra-topo' },
+      h('span', { class: 'ref-barra-titulo', texto: titulo }),
+      h('span', { class: 'ref-barra-numero' }, h('b', { 'data-ref-kcal': String(Math.round(soma.kcal)), texto: n0(soma.kcal) }), ` / ${n0(plano)} kcal`)),
+    h('div', { class: 'ref-barra-trilho' }, h('i', { class: dif > plano * 0.1 ? 'acima' : null, style: `width:${Math.min(100, fracao * 100)}%` })),
+    h('div', { class: 'ref-barra-macros' },
+      [['P', soma.proteina, r.planejado.proteina, 'p'], ['C', soma.carboidrato, r.planejado.carboidrato, 'c'], ['G', soma.gordura, r.planejado.gordura, 'g']]
+        .map(([n, v, a, c]) => h('span', { class: `m-${c}` }, h('i', {}), `${n} `, h('b', { texto: numeroBr(v) }), `/${n0(a)} g`))));
+
+  // A porcao de tudo: vale para o que esta marcado (nada marcado = a refeicao inteira).
+  const alvo = comidos.length > 0 ? comidos : itens;
+  const porcaoAtual = PORCOES.find(([f]) => alvo.length > 0 && alvo.every((x) => x.comeu && Math.abs(x.quantidade - x.item.quantidade * f) < 1e-6))?.[0] ?? null;
+  const porcao = itens.length > 1 && !r.pulada ? h('div', { class: 'ref-porcao', role: 'group', 'aria-label': 'Porção de tudo' },
+    h('span', { texto: comidos.length > 0 && comidos.length < itens.length ? 'Porção do marcado' : 'Porção de tudo' }),
+    h('div', { class: 'ref-porcao-chips' }, PORCOES.map(([f, rotulo]) => h('button', {
+      type: 'button', class: 'ref-porcao-chip', 'aria-pressed': String(porcaoAtual === f),
+      onclick: () => {
+        const ids = new Set(alvo.map((x) => x.item.id));
+        aplicar(itens.map((y) => (ids.has(y.item.id) ? { ...y, comeu: true, quantidade: Math.round(y.item.quantidade * f * 10) / 10 } : y)), `${r.habitoId}:porcao`, f >= 1 ? 1 : -1);
+      },
+    }, rotulo)))) : null;
+
   const todos = itens.length > 0 && comidos.length === itens.length && itens.every((x) => Math.abs(x.quantidade - x.item.quantidade) < 1e-9);
   const comiTudo = () => aplicar(itens.map((y) => ({ ...y, comeu: true, quantidade: y.item.quantidade })), `${r.habitoId}:tudo`);
   const nadaComido = () => {
@@ -3484,19 +3573,45 @@ function corpoDaRefeicao(r, dia) {
   };
   const mais = h('button', { class: 'botao', type: 'button', onclick: () => escolherAlimento({ modo: 'dia', refeicao: r.habitoId }) }, icone('mais'), ' Alimento');
   const acoes = r.pulada
-    ? [h('button', { class: 'botao', type: 'button', onclick: () => pula(false), texto: 'Desfazer "Pulei"' })]
-    : r.feita
-      ? [todos ? null : h('button', { class: 'botao', type: 'button', onclick: comiTudo }, icone('check'), ' Comi tudo'), mais,
-        h('button', { class: 'botao', type: 'button', onclick: nadaComido, texto: 'Desmarcar' })]
-      : [itens.length > 0 ? h('button', { class: 'botao principal', type: 'button', onclick: comiTudo }, icone('check'), ' Comi tudo') : null, mais,
-        h('button', { class: 'botao', type: 'button', onclick: () => pula(true), texto: 'Pulei' })];
+    ? [h('button', { class: 'botao cheio', type: 'button', onclick: () => pula(false), texto: 'Desfazer "Pulei"' })]
+    : [
+      itens.length > 0 && !todos ? h('button', { class: `botao cheio ref-tudo${r.feita ? '' : ' principal'}`, type: 'button', onclick: comiTudo }, icone('check'), r.feita ? ' Marcar tudo como no plano' : ' Comi tudo') : null,
+      h('div', { class: 'ref-acoes-par' }, mais,
+        r.feita ? h('button', { class: 'botao', type: 'button', onclick: nadaComido, texto: 'Desmarcar' })
+          : h('button', { class: 'botao', type: 'button', onclick: () => pula(true), texto: 'Pulei' })),
+    ];
   const corpo = [
-    h('p', { class: 'ref-resumo', role: 'status', texto: resumoTexto }),
+    barra,
     h('ul', { class: 'ref-lista' }, linhas, extrasLi),
+    porcao,
     h('div', { class: 'ref-acoes' }, acoes.filter(Boolean)),
-  ];
-  if (toqueNaRefeicao?.startsWith(`${r.habitoId}:`)) toqueNaRefeicao = null;
+  ].filter(Boolean);
   return corpo;
+}
+
+/** Depois de desenhar: so o alimento que mudou da o pulinho (e a barra da refeicao conta). */
+function ligarRefeicoes(tela) {
+  if (!toqueNaRefeicao) return;
+  const li = tela.querySelector(`.ref-item[data-chave="${CSS.escape(toqueNaRefeicao)}"]`);
+  if (li && puloNaRefeicao) movimento.numeroMudou(li.querySelector('.ref-qtd-valor'), puloNaRefeicao);
+  const ref = toqueNaRefeicao.split(':')[0];
+  const numero = tela.querySelector(`.refeicao[data-ref="${CSS.escape(ref)}"] [data-ref-kcal]`);
+  if (numero) movimento.contar(numero, `ref-kcal-${ref}`, Number(numero.dataset.refKcal), n0);
+  toqueNaRefeicao = null;
+  puloNaRefeicao = 0;
+}
+
+/** O anel pequeno da cabeca: o que ja foi do plano da refeicao. */
+function anelDaRefeicao(r, comeuParte) {
+  const raio = 16;
+  const volta = 2 * Math.PI * raio;
+  const plano = r.planejado.kcal;
+  const fracao = r.feita ? Math.min(1, plano > 0 ? r.totais.kcal / plano : 1) : 0;
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 40 40');
+  svg.innerHTML = `<circle class="trilho" cx="20" cy="20" r="${raio}"/><circle class="cheio" cx="20" cy="20" r="${raio}" stroke-dasharray="${volta}" stroke-dashoffset="${volta * (1 - fracao)}" data-volta="${volta}" data-fracao="${fracao}"/>`;
+  const miolo = r.pulada ? icone('menos') : r.feita && !comeuParte ? icone('check') : null;
+  return h('span', { class: `ref-anel${r.feita ? ' feita' : ''}${comeuParte ? ' parcial' : ''}${r.pulada ? ' pulada' : ''}`, 'data-ref-anel': r.habitoId, 'aria-hidden': 'true' }, svg, miolo);
 }
 
 /** "Pão de forma · 2 fatias" -> { nome: 'Pão de forma', resto: '2 fatias · ' }. */
@@ -3721,19 +3836,33 @@ function telaDieta() {
     const aberta = refeicaoAberta.has(r.habitoId) || (r.proxima && !refeicaoFechada.has(r.habitoId));
     const parte = r.feita && r.comido.length > 0 ? itensDaRefeicao(r) : null;
     const comeuParte = parte && parte.itens.some((x) => x.comeu) && parte.itens.some((x) => !x.comeu);
-    const estado = comeuParte ? h('span', { class: 'ref-estado feita parcial' }, icone('check'), `${parte.itens.filter((x) => x.comeu).length} de ${parte.itens.length}`)
-      : r.feita ? h('span', { class: 'ref-estado feita' }, icone('check'), 'Feita')
-      : r.pulada ? h('span', { class: 'ref-estado pulada', texto: 'Pulei' })
-        : r.proxima ? h('span', { class: 'ref-estado proxima', texto: 'Próxima' })
-          : h('span', { class: 'ref-kcal', texto: `${n0(r.totais.kcal)} kcal` });
-    const cartao = h('section', { class: `cartao refeicao${r.feita ? ' feita' : ''}${r.pulada ? ' pulada' : ''}${r.proxima ? ' proxima-agora' : ''}`, 'data-ref': r.habitoId },
-      h('button', {
-        class: 'ref-topo', 'aria-expanded': String(aberta),
-        onclick: () => {
-          if (aberta) { refeicaoAberta.delete(r.habitoId); refeicaoFechada.add(r.habitoId); } else { refeicaoAberta.add(r.habitoId); refeicaoFechada.delete(r.habitoId); }
-          desenhar();
-        },
-      }, h('span', { class: 'ref-hora', texto: r.hora }), h('span', { class: 'ref-titulo', texto: r.titulo }), estado));
+    const abrirOuFechar = () => {
+      if (aberta) { refeicaoAberta.delete(r.habitoId); refeicaoFechada.add(r.habitoId); } else { refeicaoAberta.add(r.habitoId); refeicaoFechada.delete(r.habitoId); }
+      desenhar();
+    };
+    // O anel e um atalho, como o circulo dos Lembretes: refeicao em aberto, um toque marca tudo como no plano.
+    const podeMarcar = !r.feita && !r.pulada && r.itens.length > 0;
+    const marcarTudo = () => {
+      const { itens, extras } = itensDaRefeicao(r);
+      toqueNaRefeicao = `${r.habitoId}:anel`;
+      gravarRefeicao(r, dia, itens.map((y) => ({ ...y, comeu: true, quantidade: y.item.quantidade })), extras);
+      desenhar();
+    };
+    const nomes = r.itensComMacros.map((i) => i.nome.split(/[ (,]/)[0]).filter(Boolean);
+    const sub = r.pulada ? 'pulei'
+      : comeuParte ? `comi ${parte.itens.filter((x) => x.comeu).length} de ${parte.itens.length} · ${n0(r.totais.proteina)} g P`
+        : r.feita ? `feita · ${n0(r.totais.proteina)} g P`
+          : nomes.length > 0 ? nomes.join(', ') : 'sem alimentos';
+    const cartao = h('section', { class: `cartao refeicao${r.feita ? ' feita' : ''}${r.pulada ? ' pulada' : ''}${r.proxima ? ' proxima-agora' : ''}${aberta ? ' aberta' : ''}`, 'data-ref': r.habitoId },
+      h('div', { class: 'ref-cabeca' },
+        h('button', { class: 'ref-anel-botao', type: 'button', 'aria-label': podeMarcar ? `Comi tudo: ${r.titulo}` : `${aberta ? 'Fechar' : 'Abrir'} ${r.titulo}`, onclick: podeMarcar ? marcarTudo : abrirOuFechar },
+          anelDaRefeicao(r, comeuParte)),
+        h('button', { class: 'ref-topo', type: 'button', 'aria-expanded': String(aberta), onclick: abrirOuFechar },
+          h('span', { class: 'ref-topo-texto' },
+            h('span', { class: 'ref-titulo' }, r.titulo, r.proxima ? h('span', { class: 'ref-agora', texto: 'Agora' }) : null),
+            h('span', { class: 'ref-sub' }, h('span', { class: 'ref-hora', texto: r.hora }), ` · ${sub}`)),
+          h('span', { class: `ref-kcal${r.feita ? ' comido' : ''}` }, h('b', { texto: n0(r.feita ? r.totais.kcal : r.planejado.kcal) }), h('small', { texto: 'kcal' })),
+          h('span', { class: 'ref-seta', 'aria-hidden': 'true' }, icone('baixo')))));
     if (aberta) cartao.append(...corpoDaRefeicao(r, dia));
     tela.append(cartao);
   }

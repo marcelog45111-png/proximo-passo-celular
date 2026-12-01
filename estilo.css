@@ -1633,3 +1633,123 @@ div.cardio-item { grid-template-columns: minmax(0, 1fr) auto; cursor: default; }
 .ali-partilha small { color: var(--texto-2); font-size: 0.82rem; }
 .ali-compartilhar { display: grid; justify-items: center; gap: 4px; }
 .ali-compartilhar .botao { min-height: 44px; }
+
+/* A refeicao refeita (01/12/2026, "as ref do celular ta muito feia ainda, ainda n da pra ajustar tudo certinho,
+   ta pouco interativo"). Cabeca com o anel da refeicao (toque = comi tudo), nome inteiro de cada alimento,
+   uma linha so para a quantidade (botoes de 44 pt e o numero digitavel), barra da refeicao e porcao de tudo. */
+.refeicao { padding: 0; overflow: visible; }
+.refeicao.aberta { padding-bottom: 4px; }
+.ref-cabeca { display: grid; grid-template-columns: 56px minmax(0, 1fr); align-items: center; }
+.ref-anel-botao {
+  width: 56px; height: 64px; padding: 0 0 0 10px; display: grid; place-items: center; background: none; border: 0;
+  color: var(--texto); cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.ref-anel-botao:active { transform: none; opacity: 1; }
+.ref-anel-botao:active .ref-anel { transform: scale(0.88); }
+.ref-anel { position: relative; width: 38px; height: 38px; display: grid; place-items: center; border-radius: 50%; transition: transform 0.15s var(--facil); }
+.ref-anel svg:first-child { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+.ref-anel circle { fill: none; stroke-width: 3.5; stroke-linecap: round; }
+.ref-anel .trilho { stroke: var(--cartao-3); }
+.ref-anel .cheio { stroke: var(--tinta); }
+.ref-anel.parcial .cheio { stroke: var(--laranja); }
+.ref-anel > svg:not(:first-child) { width: 18px; height: 18px; stroke-width: 3; color: var(--tinta); }
+.ref-anel.feita:not(.parcial) { background: color-mix(in srgb, var(--tinta) 16%, transparent); }
+.ref-anel.pulada > svg:not(:first-child) { color: var(--texto-3); }
+
+.refeicao .ref-topo {
+  min-height: 64px; display: grid; grid-template-columns: minmax(0, 1fr) auto 20px; align-items: center; gap: 10px;
+  padding: 10px 14px 10px 8px; background: none; border: 0; color: inherit; text-align: left; cursor: pointer;
+}
+.refeicao .ref-topo:active { background: none; }
+.ref-topo-texto { display: grid; gap: 2px; min-width: 0; }
+.refeicao .ref-titulo { display: flex; align-items: center; gap: 8px; font-size: 1.02rem; font-weight: 650; }
+.refeicao.feita .ref-titulo { color: var(--texto); }
+.refeicao.pulada .ref-titulo { color: var(--texto-2); }
+.ref-agora { font-size: 0.68rem; font-weight: 750; padding: 2px 8px; border-radius: 8px; background: var(--marca); color: var(--sobre-tinta); }
+.ref-sub { font-size: 0.8rem; color: var(--texto-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.refeicao .ref-hora { font-family: var(--numero); font-size: inherit; font-weight: 600; color: var(--texto-2); }
+.refeicao .ref-kcal { display: grid; justify-items: end; line-height: 1.05; color: var(--texto-2); }
+.refeicao .ref-kcal b { font-family: var(--numero); font-size: 1.05rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.refeicao .ref-kcal.comido b { color: var(--texto); }
+.refeicao .ref-kcal small { font-size: 0.66rem; }
+.ref-seta { display: grid; place-items: center; color: var(--texto-3); transition: transform 0.25s var(--facil); }
+.ref-seta svg { width: 18px; height: 18px; }
+.refeicao.aberta .ref-seta { transform: rotate(180deg); }
+
+/* a barra da refeicao */
+.ref-barra { margin: 0 14px 10px; padding: 12px 14px; border-radius: 16px; background: var(--cartao-2); display: grid; gap: 8px; }
+.ref-barra-topo { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.ref-barra-titulo { font-size: 0.86rem; font-weight: 650; }
+.ref-barra-numero { font-size: 0.8rem; color: var(--texto-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ref-barra-numero b { font-family: var(--numero); font-size: 1.05rem; color: var(--texto); }
+.ref-barra-trilho { height: 6px; border-radius: 3px; background: var(--cartao-3); overflow: hidden; }
+.ref-barra-trilho i { display: block; height: 100%; border-radius: 3px; background: var(--marca); transition: width 0.45s var(--facil); }
+.ref-barra-trilho i.acima { background: var(--laranja); }
+.ref-barra-macros { display: flex; gap: 14px; font-size: 0.74rem; color: var(--texto-2); font-variant-numeric: tabular-nums; }
+.ref-barra-macros > span { display: inline-flex; align-items: center; gap: 4px; }
+.ref-barra-macros b { color: var(--texto); font-weight: 650; }
+.ref-barra-macros i { width: 7px; height: 7px; border-radius: 50%; }
+.ref-barra-macros .m-p i { background: var(--tinta); }
+.ref-barra-macros .m-c i { background: var(--ciano); }
+.ref-barra-macros .m-g i { background: var(--laranja); }
+
+/* cada alimento */
+.refeicao .ref-lista { margin: 0; padding: 0 8px; list-style: none; display: grid; gap: 4px; }
+.refeicao .ref-item {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "toque kcal" "ajuste ajuste";
+  align-items: center; gap: 0 8px; padding: 2px 10px 10px 0; border-radius: 16px; background: none;
+  transition: background-color 0.2s ease;
+}
+.refeicao .ref-item[data-comeu="sim"] { background: color-mix(in srgb, var(--tinta) 7%, transparent); }
+.refeicao .ref-item-toque { grid-area: toque; display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: center; gap: 4px; min-height: 50px; padding: 4px 0; }
+.refeicao .ref-item-toque:active { background: none; }
+.refeicao .ref-item-toque:active .ref-check { transform: scale(0.86); }
+.refeicao .ref-check { justify-self: center; width: 26px; height: 26px; }
+.refeicao .ref-item-nome { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.25; font-size: 0.95rem; text-wrap: pretty; }
+.refeicao .ref-item-sub { white-space: nowrap; margin-top: 2px; }
+.ref-item-kcal { grid-area: kcal; display: grid; justify-items: end; line-height: 1.05; align-self: start; padding-top: 12px; }
+.ref-item-kcal b { font-family: var(--numero); font-size: 1rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ref-item-kcal small { font-size: 0.64rem; color: var(--texto-2); }
+.ref-item[data-comeu="nao"] .ref-item-kcal { color: var(--texto-3); }
+.ref-item-ajuste { grid-area: ajuste; display: flex; align-items: center; gap: 6px; padding-left: 44px; flex-wrap: wrap; }
+
+.ref-qtd { display: inline-grid; grid-template-columns: 44px minmax(84px, auto) 44px; align-items: center; height: 44px; border-radius: 14px; background: var(--cartao-2); }
+.ref-item[data-comeu="sim"] .ref-qtd { background: color-mix(in srgb, var(--tinta) 10%, var(--cartao-2)); }
+.ref-qtd.apagado { opacity: 0.6; }
+.ref-qtd-botao { height: 44px; border: 0; background: none; color: var(--tinta); display: grid; place-items: center; cursor: pointer; border-radius: 14px; -webkit-tap-highlight-color: transparent; }
+.ref-qtd-botao svg { width: 18px; height: 18px; }
+.ref-qtd-botao:active { background: var(--cartao-3); transform: none; }
+.ref-qtd-campo { display: flex; align-items: baseline; justify-content: center; gap: 3px; cursor: text; }
+.ref-qtd-valor {
+  width: 4.2ch; min-width: 0; padding: 4px 0; border: 0; border-radius: 8px; background: none; color: var(--texto); text-align: right;
+  font-family: var(--numero); font-size: 1rem; font-weight: 700; font-variant-numeric: tabular-nums; outline: none;
+}
+.ref-qtd-valor:focus { background: var(--cartao); box-shadow: 0 0 0 2px var(--tinta); text-align: center; }
+.ref-qtd-unidade { font-size: 0.78rem; color: var(--texto-2); white-space: nowrap; }
+.ref-plano {
+  display: inline-flex; align-items: baseline; gap: 6px; min-height: 44px; padding: 0 8px; border: 0; border-radius: 12px; background: none;
+  color: var(--laranja); font-size: 0.78rem; font-weight: 600; cursor: pointer;
+}
+.ref-plano small { color: var(--texto-2); font-weight: 500; text-decoration: underline; text-underline-offset: 2px; }
+.ref-tirar { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 12px; border: 0; border-radius: 12px; background: none; color: var(--texto-2); font-size: 0.8rem; cursor: pointer; }
+.ref-tirar svg { width: 15px; height: 15px; }
+
+/* porcao de tudo */
+.ref-porcao { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 10px 14px 0; }
+.ref-porcao > span { font-size: 0.8rem; color: var(--texto-2); }
+.ref-porcao-chips { display: grid; grid-template-columns: repeat(4, 48px); padding: 3px; gap: 2px; border-radius: 14px; background: var(--cartao-2); }
+.ref-porcao-chip { height: 38px; border: 0; border-radius: 11px; background: none; color: var(--texto); font-family: var(--numero); font-size: 0.92rem; font-weight: 650; cursor: pointer; }
+.ref-porcao-chip[aria-pressed="true"] { background: var(--cartao); color: var(--tinta); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); }
+
+/* os botoes */
+.refeicao .ref-acoes { display: grid; gap: 8px; padding: 12px 14px 12px; flex-wrap: nowrap; }
+.refeicao .ref-acoes .botao { padding: 0 12px; white-space: nowrap; }
+.refeicao .ref-tudo { min-height: 50px; font-size: 1rem; }
+.ref-acoes-par { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ref-acoes-par .botao { min-height: 46px; }
+
+.ref-item[data-toque="sim"] .ref-item-kcal b { animation: ref-numero 0.3s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .ref-seta, .ref-anel, .ref-barra-trilho i { transition: none; }
+  .ref-item[data-toque="sim"] .ref-item-kcal b { animation: none; }
+}
