@@ -8,7 +8,7 @@
 
 /** Configuracoes que o celular le ou grava. O resto do banco passa e e esquecido. */
 // alimentosSalvos entrou em 17/11/2026 (os alimentos que o PC e o iPhone ja calcularam ou escreveram).
-const CONFIGS = ['planoAlimentar', 'perfilNutricao', 'alimentosSalvos', 'exerciciosSalvos', 'iaBaseUrl', 'iaModelo', 'treinoPlano', 'cardioMeta'];
+const CONFIGS = ['planoAlimentar', 'perfilNutricao', 'alimentosSalvos', 'exerciciosSalvos', 'treinoPerfil', 'iaBaseUrl', 'iaModelo', 'treinoPlano', 'cardioMeta'];
 const PREFIXOS = ['iaModelo:', 'iaChave:', 'treinoSessao:'];
 export const guardaConfig = (nome) => CONFIGS.includes(nome) || PREFIXOS.some((p) => nome.startsWith(p));
 

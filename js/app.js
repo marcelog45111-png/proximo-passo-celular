@@ -6,7 +6,7 @@ import { entrar, ErroNuvem, inscrever, Nuvem, PROJETO } from './nuvem.js';
 import { definirConfig, diaDaSemana, diaLogico, escrever, estadoVazio, podar, Sincronizador, somarDias, VERSAO_DOS_DADOS } from './dados.js';
 import {
   completoNaSessao, FAIXA_PADRAO, INTENSIDADES_DO_CARDIO, resumoDoCardio, faixaDe, lerPlanoTreino, lerSessao, METODOS, NOMES_DOS_DIAS, novoId, planoDeHoje, quandoRelativo, regraDaCarga, relogio, DESCANSOS, treinoComAquecimento, MUSCULOS, grupoDoExercicio, analiseDoExercicio, seriesDeTrabalho, ajusteEntreSeries,
-  gruposDeBiset, proximoNoBiset, passoDeCarga, progressao, resultadoDoExercicio, roteiro, planilhaSemanal, resumoDaSemana, trajetoriaDoExercicio, sessoesDoConfig, SIGLAS_DOS_DIAS, sugestao, textoDasSeries, treinoDoDia, ultimaVez, veredito, volume,
+  gruposDeBiset, proximoNoBiset, passoDeCarga, progressao, metaParaSubir, progressaoInteligente, resultadoDoExercicio, roteiro, planilhaSemanal, resumoDaSemana, trajetoriaDoExercicio, sessoesDoConfig, SIGLAS_DOS_DIAS, sugestao, textoDasSeries, treinoDoDia, ultimaVez, veredito, volume,
 } from './treino.js';
 import { comidoAjustado, guardarAlimentos, lerAlimentosSalvos, quantidadeDoComido, macrosDoItem, MEDIDAS, necessidadeDiaria, PLANO_PADRAO, PERFIL_PADRAO, resumoNutricional, textoDaMedida, validarPerfil, validarPlano } from './gerado/nutricao.js';
 import {
@@ -467,8 +467,19 @@ const sessaoDe = (dia) => lerSessao(app.estado.config[chaveSessao(dia)] ?? null)
 // O treino do dia com o aquecimento pensado pelo dia inteiro (treinoComAquecimento): a ordem
 // em que os exercicios foram feitos hoje, o que cada musculo ja levou, o que foi treinado
 // ontem e anteontem e a carga de hoje de cada exercicio.
+// A progressao (17/12/2026) leva junto o peso do corpo (o ultimo registrado na dieta: barra fixa e paralela
+// contam o corpo) e a prioridade de cada musculo (Ajustes, configuracao treinoPerfil, sincroniza).
+const pesoDoCorpo = () => Object.values(app.estado.pesos ?? {}).sort((a, b) => (a.dia_logico < b.dia_logico ? 1 : -1))[0]?.valor_kg ?? null;
+const PRIORIDADES = ['prioridade', 'manutencao'];
+function perfilDoTreino() {
+  const bruto = lerJson(app.estado.config.treinoPerfil, null);
+  const prioridades = {};
+  for (const [m, v] of Object.entries(bruto?.prioridades ?? {})) if (Object.hasOwn(MUSCULOS, m) && PRIORIDADES.includes(v)) prioridades[m] = v;
+  return { prioridades };
+}
 const treinoAnotado = (diaSemana, sessao = sessaoDe(hoje()), agora = null) => treinoComAquecimento(treinoDoDia(planoTreino(), diaSemana), {
   sessao, sessoes: sessoesDoConfig(app.estado.config), plano: planoTreino(), hoje: hoje(), agora,
+  pesoCorporal: pesoDoCorpo(), prioridades: perfilDoTreino().prioridades,
 });
 
 function gravarSessao(sessao) {
@@ -1001,11 +1012,17 @@ function cartaoExercicio(ex, sessao, sessoes, dia, treinoId, indice, atual) {
   // So as series que a regra conta: as do plano (serie a mais nao vira pedaco); no myo e no rest-pause, a
   // ativacao/serie principal. 10, 10, 11 = 3/3: o anel nunca passa de cheio.
   const deTrabalho = trabalho.filter((x) => !x.p.t).slice(0, ex.metodo === 'myo' || ex.metodo === 'restpause' ? 1 : ex.series);
-  const topoDe = (k) => (ex.metodo === 'piramide' ? deTrabalho[k]?.p.alvo.reps ?? faixa.max : faixa.max);
+  // 17/12/2026: na progressao inteligente a 1a serie precisa do teto e as outras so do minimo (todas ate a
+  // falha); "liberou" e a propria regra do dia (a carga nova tem que caber), e a carga nova e a que ela diz.
+  // Teto fechado sem a carga nova caber: a 1a serie precisa passar do teto (plano.segura.precisa).
+  const topoDe = (k) => (ex.metodo === 'piramide' ? deTrabalho[k]?.p.alvo.reps ?? faixa.max : k === 0 && plano.segura?.precisa ? plano.segura.precisa : metaParaSubir(ex, k));
   const noTopoHoje = deTrabalho.filter((x, k) => x.f && x.f.reps >= topoDe(k)).length;
   const n = Math.max(1, deTrabalho.length);
-  const liberou = noTopoHoje >= n;
-  const cargaNova = Math.round((cargaHoje + passoDeCarga(cargaHoje)) * 10) / 10;
+  const progHoje = validas.length > 0 ? progressao(ex, lista) : null;
+  const inteligente = progressaoInteligente(ex);
+  const fechouSemCaber = inteligente && progHoje?.fechou && !progHoje.sobe;
+  const liberou = inteligente ? Boolean(progHoje?.sobe) : noTopoHoje >= n;
+  const cargaNova = inteligente && progHoje ? progHoje.nova : Math.round((cargaHoje + passoDeCarga(cargaHoje)) * 10) / 10;
   // Cada pedaco enche pelo quanto a serie de hoje chegou da meta (17/11/2026: "fez 9 de 10? O segmento
   // fica apagado, exatamente como se tivesse feito 0"): 9 de 10 = 90% do pedaco, em laranja; 10 ou mais
   // = cheio e verde (nunca passa de cheio); serie nao feita = vazio. Antes de comecar, tudo vazio.
@@ -1046,9 +1063,12 @@ function cartaoExercicio(ex, sessao, sessoes, dia, treinoId, indice, atual) {
   // "antes: 1 de 3" nao diziam). A comparacao com a semana passada fica nos selos de cada coluna.
   const alvoTexto = ex.metodo === 'piramide' ? 'a meta' : String(faixa.max);
   const faltamSeries = n - noTopoHoje;
+  const fazerInteligente = n === 1 ? `Faça ${topoDe(0)} na série` : `Faça ${topoDe(0)} na 1ª e ${faixa.min}+ ${n === 2 ? 'na 2ª' : 'nas outras'}`;
   // Todas as series feitas que ficaram abaixo da meta, nao so a ultima (17/11/2026: o texto se contradizia).
   const abaixo = deTrabalho.map((x, k) => ({ x, k })).filter(({ x, k }) => x.f && x.f.reps < topoDe(k));
-  const fazer = noTopoHoje === 0 && !deTrabalho.some((x) => x.f)
+  const fazer = inteligente && (noTopoHoje === 0 || !deTrabalho.some((x) => x.f)) ? fazerInteligente
+    : inteligente ? `Falta${faltamSeries > 1 ? 'm' : ''} ${faltamSeries} ${faltamSeries > 1 ? 'séries' : 'série'} na meta`
+    : noTopoHoje === 0 && !deTrabalho.some((x) => x.f)
     ? `Faça ${alvoTexto} nas ${n} séries`
     : `Falta${faltamSeries > 1 ? 'm' : ''} ${faltamSeries} ${faltamSeries > 1 ? 'séries' : 'série'} com ${alvoTexto}`;
   // Passar o dedo (ou o mouse) no anel mostra cada serie: '1a serie · 10 reps' (17/11/2026, pedido).
@@ -1063,11 +1083,13 @@ function cartaoExercicio(ex, sessao, sessoes, dia, treinoId, indice, atual) {
   });
   const anel = h('div', {
     class: 'placar-anel', 'data-liberou': liberou ? 'sim' : null,
-    'aria-label': liberou ? `Todas as séries na meta: a carga sobe para ${kg(cargaNova)} no próximo treino` : `${noTopoHoje} de ${n} séries na meta. ${fazer} para a carga subir para ${kg(cargaNova)}`,
+    'aria-label': liberou ? `Todas as séries na meta: a carga sobe para ${kg(cargaNova)} no próximo treino` : fechouSemCaber ? `Teto fechado, mas ${kg(cargaNova)} ainda não cabe` : `${noTopoHoje} de ${n} séries na meta. ${fazer} para a carga subir para ${kg(cargaNova)}`,
   },
   caixaDoAnel,
   h('span', { class: 'placar-anel-texto' }, liberou
     ? [h('b', { texto: 'Carga liberada' }), h('small', { texto: `próximo: ${kg(cargaNova)}` })]
+    : fechouSemCaber
+    ? [h('b', { texto: 'Teto fechado' }), h('small', { class: 'perto', texto: `${kg(cargaNova)} ainda não cabe (~${progHoje.segura.previstas} reps). Passe do teto.` })]
     : [h('span', { texto: fazer }), h('b', { texto: kg(cargaNova) }),
       ...abaixo.map(({ x, k }) => h('small', { class: 'perto', texto: `${k + 1}ª série: faltou ${topoDe(k) - x.f.reps} ${topoDe(k) - x.f.reps === 1 ? 'rep' : 'reps'}` }))]));
   cartao.append(h('div', { class: 'placar-ex', 'data-tipo': plano.tipo },
@@ -1079,10 +1101,13 @@ function cartaoExercicio(ex, sessao, sessoes, dia, treinoId, indice, atual) {
     anel));
 
   // A leitura da evolucao: a chance de evoluir hoje e o que fazer (analiseDoExercicio).
-  if (validas.length === 0 && analise.recomendacao.tipo !== 'subir') {
+  // Subir e teto fechado ja estao na frase do placar: a leitura so repetiria (fica so com os alertas).
+  const repete = ['subir', 'segura'].includes(analise.recomendacao.tipo);
+  if (validas.length === 0 && (!repete || (analise.alertas ?? []).length > 0)) {
     cartao.append(h('div', { class: 'ex-leitura', 'data-tipo': analise.recomendacao.tipo },
-      analise.chance ? h('span', { class: 'chance', 'data-nivel': analise.chance.nivel, texto: CHANCE[analise.chance.nivel] }) : null,
-      h('p', { texto: analise.recomendacao.texto })));
+      analise.chance && !repete ? h('span', { class: 'chance', 'data-nivel': analise.chance.nivel, texto: CHANCE[analise.chance.nivel] }) : null,
+      repete ? null : h('p', { texto: analise.recomendacao.texto }),
+      (analise.alertas ?? []).map((a) => h('p', { class: 'ex-alerta', 'data-tipo': a.tipo }, icone('alerta'), h('span', { texto: a.texto })))));
   }
 
   // O aquecimento em degraus.
@@ -2751,12 +2776,44 @@ function abrirAjustes() {
           if (segredo) mostrarCodigo(codigoDeRecuperacao(deBase64(segredo)));
         }, texto: 'Mostrar o código',
       })),
+    cartaoPrioridades(),
     cartaoChaveDoGarry(),
     h('div', { class: 'cartao' },
       h('p', { class: 'pequeno', texto: 'Para usar como app: no Safari, Compartilhar → Adicionar à Tela de Início.' }),
       h('button', { class: 'botao texto perigo', style: 'margin-top:8px', onclick: sair, texto: 'Sair da conta neste iPhone' })),
     h('p', { class: 'pequeno', style: 'text-align:center', texto: 'Próximo Passo no iPhone · versão experimental 0.5' }),
   ]);
+}
+
+/**
+ * A prioridade de cada musculo (17/12/2026): prioridade = a estagnacao e avisada um treino antes e a
+ * leitura sugere mexer ja; manutencao = segurar a forca ja cumpre, nunca vira "estagnado". Normal = nada
+ * muda. Cada pessoa escolhe as suas (configuracao treinoPerfil, sincroniza); nada muda no plano.
+ */
+const MUSCULOS_DAS_PRIORIDADES = ['peito', 'costas', 'ombro', 'triceps', 'biceps', 'quadriceps', 'posterior', 'gluteo', 'panturrilha', 'abdomen'];
+function cartaoPrioridades() {
+  const atual = perfilDoTreino();
+  const gravar = (musculo, valor) => {
+    const bruto = lerJson(app.estado.config.treinoPerfil, null) ?? {};
+    const prioridades = { ...perfilDoTreino().prioridades };
+    if (valor) prioridades[musculo] = valor; else delete prioridades[musculo];
+    mudar((e) => definirConfig(e, 'treinoPerfil', JSON.stringify({ ...bruto, prioridades })));
+  };
+  const linha = (m) => {
+    const opcoes = [['prioridade', 'Prioridade'], ['', 'Normal'], ['manutencao', 'Manutenção']];
+    const botoes = opcoes.map(([v, nome]) => h('button', {
+      type: 'button', class: 'entrada-modo', 'aria-pressed': String((atual.prioridades[m] ?? '') === v), 'data-valor': v || 'normal', texto: nome,
+      onclick: (ev) => {
+        gravar(m, v);
+        ev.currentTarget.parentElement.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === ev.currentTarget)));
+      },
+    }));
+    return h('div', { class: 'prio-linha', role: 'group', 'aria-label': MUSCULOS[m] }, h('span', { class: 'prio-nome', texto: MUSCULOS[m] }), h('div', { class: 'entrada-modos prio-modos' }, botoes));
+  };
+  return h('div', { class: 'cartao' },
+    h('p', { class: 'pequeno', texto: 'Prioridade dos músculos' }),
+    h('p', { class: 'discreto', texto: 'Prioridade: o app avisa a estagnação mais cedo e sugere mexer já. Manutenção: segurar a força já cumpre. Nada muda no seu treino sozinho.' }),
+    MUSCULOS_DAS_PRIORIDADES.map(linha));
 }
 
 /**
@@ -3987,7 +4044,7 @@ function contextoDoGarry() {
           feitoHoje: textoDasSeries(seriesDeTrabalho(sessao.exercicios[ex.id])) || null,
           aquecimento: { series: ex.aquecer ?? 0, porque: ex.aquecerMotivo ?? null, escolhidoNoPlano: ex.aquecimentoModo ?? 'auto' },
           musculo: MUSCULOS[ex.grupo] ?? ex.grupo,
-          evolucao: (() => { const a = analiseDoExercicio(ex, sessoes, dia); return { chanceDeEvoluirHoje: a.chance ? `${a.chance.nivel} (${a.chance.motivo})` : null, recomendacao: a.recomendacao.texto, treinosSemRecorde: a.estagnado, tendencia: a.tendencia ? `${a.tendencia.direcao}, ${a.tendencia.kgSemana} kg/semana na força estimada` : null }; })(),
+          evolucao: (() => { const a = analiseDoExercicio(ex, sessoes, dia); return { fase: a.fase, chanceDeEvoluirHoje: a.chance ? `${a.chance.nivel} (${a.chance.motivo})` : null, recomendacao: a.recomendacao.texto, alertas: a.alertas.map((x) => x.texto), treinosSemRecorde: a.estagnado, limiteDeEstagnacao: a.limite, prioridadeDoMusculo: ex.contexto?.prioridade ?? 'normal', diasDeDescansoDoMusculo: ex.contexto?.descansoHoje ?? null, tendencia: a.tendencia ? `${a.tendencia.direcao}, ${a.tendencia.pctSemana}%/semana na força (${a.tendencia.treinos} treinos)` : null }; })(),
         };
       }),
     },

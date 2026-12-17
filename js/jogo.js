@@ -305,7 +305,9 @@ export function abrirJogo(partida, aoFechar) {
     // Antes da primeira serie de trabalho: a chance de evoluir hoje e o porque (analiseDoExercicio).
     const analise = o.analise ?? null;
     const chance = primeiraDeTrabalho && !ja && analise?.chance
-      ? h('p', { class: 'jogo-chance' }, h('span', { class: 'chance', 'data-nivel': analise.chance.nivel, texto: CHANCE[analise.chance.nivel] }), h('span', { texto: analise.recomendacao.texto }))
+      ? h('p', { class: 'jogo-chance' }, h('span', { class: 'chance', 'data-nivel': analise.chance.nivel, texto: CHANCE[analise.chance.nivel] }), h('span', { texto: analise.recomendacao.texto }),
+        // 17/12/2026: o alerta do treino anterior (1a serie sem falha, queda grande entre series) antes da 1a serie.
+        analise.alertas?.[0] ? h('span', { class: 'jogo-alerta', texto: analise.alertas[0].texto }) : null)
       : null;
     // O porque do aquecimento (o dia inteiro: frio, ja aquecido, ontem, dia cheio) no 1o degrau,
     // ou na 1a serie quando o app decidiu entrar direto.
