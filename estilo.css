@@ -1753,3 +1753,32 @@ div.cardio-item { grid-template-columns: minmax(0, 1fr) auto; cursor: default; }
   .ref-seta, .ref-anel, .ref-barra-trilho i { transition: none; }
   .ref-item[data-toque="sim"] .ref-item-kcal b { animation: none; }
 }
+
+/* ---------- sugestoes do nome do exercicio (17/12/2026) ----------
+   No fluxo, logo abaixo do campo (nao flutua: a folha do editor rola e cortaria uma lista solta). */
+.nome-com-sugestoes { display: grid; gap: 6px; }
+.nome-sugestoes {
+  display: grid; background: var(--cartao-2); border-radius: 14px; overflow: hidden;
+  border: 0.5px solid var(--borda);
+}
+.nome-sugestoes[hidden] { display: none; }
+.nome-sug { display: flex; align-items: stretch; }
+.nome-sug + .nome-sug { border-top: 0.5px solid var(--sep); }
+.nome-sug-escolher {
+  flex: 1; min-width: 0; min-height: 44px; display: flex; align-items: center; gap: 8px;
+  padding: 0 14px; border: 0; background: transparent; color: var(--texto); font: inherit; font-size: 0.98rem;
+  text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.nome-sug-texto { flex: 1; min-width: 0; overflow-wrap: anywhere; padding: 10px 0; }
+.nome-sug-selo {
+  flex: none; font-size: 0.7rem; font-weight: 600; color: var(--tinta);
+  border: 1px solid color-mix(in srgb, var(--tinta) 45%, transparent); border-radius: 999px; padding: 1px 7px;
+}
+.nome-sug-escolher:active, .nome-sug[aria-selected="true"] .nome-sug-escolher { background: var(--cartao-3); }
+.nome-sug-tirar {
+  flex: none; width: 44px; border: 0; background: transparent; color: var(--texto-3); cursor: pointer;
+  display: grid; place-items: center; -webkit-tap-highlight-color: transparent;
+}
+.nome-sug-tirar svg { width: 16px; height: 16px; }
+.nome-sug-tirar:active { color: var(--vermelho); }
+.nome-dica[hidden] { display: none; }

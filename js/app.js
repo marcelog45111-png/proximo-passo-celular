@@ -21,6 +21,7 @@ import { cargaReps, h, icone, numeroBr, selo } from './dom.js';
 import { abrirJogo, jogoAberto } from './jogo.js';
 import { corresponder, interpretarTreino, LIMITES, notaDoImportado, paraPlano } from './importar.js';
 import { lerBiblioteca, lerVideo, videoDoExercicio } from './execucao.js';
+import { guardarNomes, lerNomesSalvos, nomeConhecido, nomesDoPlano, sugerirNomes, tirarNome } from './exercicios-nomes.js';
 
 // ---------- guardado no aparelho ----------
 
@@ -2140,7 +2141,10 @@ function abrirImportacao() {
     const plano = paraPlano(dias, atual);
     const novo = JSON.stringify(plano);
     if (novo === (app.estado.config.treinoPlano ?? '')) { msg.textContent = 'Nada mudou: o treino já está assim.'; return; }
-    mudar((e) => definirConfig(e, 'treinoPlano', novo));
+    mudar((e) => {
+      definirConfig(e, 'treinoPlano', novo);
+      guardarNomesDoTreino(e, dias.flatMap((x) => x.exercicios.map((ex) => ex.nome)));
+    });
     ultimaLeitura = null;
     const primeiro = [...dias].map((x) => x.diaSemana).filter((x) => x >= 1 && x <= 6).sort()[0];
     if (primeiro) { app.diaTreino = primeiro; app.semana = 0; }
@@ -2292,7 +2296,7 @@ function abrirImportacao() {
         h('button', { class: 'botao icone', type: 'button', 'aria-label': 'Subir', disabled: i === 0 ? true : null, onclick: () => mover(-1) }, icone('cima')),
         h('button', { class: 'botao icone', type: 'button', 'aria-label': 'Descer', disabled: i === dia.exercicios.length - 1 ? true : null, onclick: () => mover(1) }, icone('baixo')),
         h('button', { class: 'botao icone', type: 'button', 'aria-label': `Tirar ${x.nome || 'exercício'}`, onclick: () => { dia.exercicios.splice(i, 1); desenharImportacao(); } }, icone('fechar'))),
-      nome,
+      comSugestoesDeNome(nome, { aviso: false }),
       duvida ? h('p', { class: 'imp-duvida', texto: 'A IA não teve certeza desta linha: confira.' }) : null,
       x.existentes.length > 0 ? escolher : null,
       h('div', { class: 'imp-campos' }, series, min, max),
@@ -2448,6 +2452,7 @@ function abrirEditor(diaSemana) {
       const rotuloSeries = METODOS[ex.metodo]?.rotulo ?? 'Séries';
       const titulo = h('span', { class: 'ed-ex-nome', texto: ex.nome || 'Novo exercício' });
       const campoNome = h('input', { class: 'campo', value: ex.nome, placeholder: 'Ex.: Puxada aberta', 'aria-label': 'Nome do exercício', enterkeyhint: 'done' });
+      const campoNomeComLista = comSugestoesDeNome(campoNome);
       const nota = h('input', { class: 'campo', value: ex.nota, placeholder: 'Ex.: lento, pausa embaixo', 'aria-label': 'Execução', enterkeyhint: 'done' });
       const explicaCarga = h('p', { class: 'ed-explica ed-regra' });
       const regra = () => {
@@ -2562,7 +2567,7 @@ function abrirEditor(diaSemana) {
           h('span', { class: 'ed-num', texto: numero }),
           titulo,
           h('span', { class: 'ed-pronto', texto: 'Pronto' })),
-        secao('Nome', campoNome),
+        secao('Nome', campoNomeComLista),
         secao('Séries e repetições',
           h('div', { class: 'ed-linha-num' }, h('span', { texto: rotuloSeries }), pSeries.el),
           h('div', { class: 'ed-linha-num em-pe' }, h('span', { texto: 'Repetições por série' }), h('div', { class: 'ed-faixa' }, pMin.el, h('span', { texto: 'a' }), pMax.el)),
@@ -2628,7 +2633,10 @@ function abrirEditor(diaSemana) {
         });
         const dias = planoTreino().dias.filter((d) => d.id !== treino.id && d.diaSemana !== treino.diaSemana);
         // Dia sem nenhum exercicio e dia de descanso: nao grava um treino vazio.
-        mudar((e) => definirConfig(e, 'treinoPlano', JSON.stringify({ dias: treino.exercicios.length > 0 ? [...dias, treino] : dias })));
+        mudar((e) => {
+          definirConfig(e, 'treinoPlano', JSON.stringify({ dias: treino.exercicios.length > 0 ? [...dias, treino] : dias }));
+          guardarNomesDoTreino(e, treino.exercicios.map((x) => x.nome));
+        });
         app.diaTreino = treino.diaSemana;
       },
     },
@@ -2641,6 +2649,77 @@ function abrirEditor(diaSemana) {
   garantirCena();
   atualizarTopo();
   movimento.editorAbriu(folhaEd);
+}
+
+// O nome do exercicio com sugestoes enquanto digita (17/12/2026). A lista base fica em
+// exercicios-nomes.js; os da pessoa sao o plano dela + exerciciosSalvos (sincroniza). Nome que nao esta
+// em lugar nenhum entra na lista dela ao salvar o treino (guardarNomesDoTreino).
+function nomesDaConta() {
+  return lerNomesSalvos(app.estado.config.exerciciosSalvos ?? null);
+}
+/** Dentro de um mudar(): guarda os nomes novos do treino. Nao grava nada se nao ha nome novo. */
+function guardarNomesDoTreino(e, nomes) {
+  const antes = lerNomesSalvos(e.config.exerciciosSalvos ?? null);
+  const depois = guardarNomes(antes, nomes);
+  if (JSON.stringify(depois) !== JSON.stringify(antes)) definirConfig(e, 'exerciciosSalvos', JSON.stringify(depois));
+}
+let idSugestoes = 0;
+function comSugestoesDeNome(campo, { aviso = true } = {}) {
+  const id = `sug-nome-${++idSugestoes}`;
+  const lista = h('div', { class: 'nome-sugestoes', id, role: 'listbox', 'aria-label': 'Sugestões de nome' });
+  lista.hidden = true;
+  const dica = aviso ? h('p', { class: 'ed-explica nome-dica', 'aria-live': 'polite' }) : null;
+  for (const [k, v] of Object.entries({ autocomplete: 'off', autocapitalize: 'sentences', spellcheck: 'false', role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': id })) campo.setAttribute(k, v);
+  let itens = [];
+  let ativo = -1;
+  const fontes = () => ({ salvos: nomesDaConta(), doPlano: nomesDoPlano(planoTreino()) });
+  const fechar = () => { lista.hidden = true; campo.setAttribute('aria-expanded', 'false'); campo.removeAttribute('aria-activedescendant'); ativo = -1; };
+  const explicar = () => {
+    if (!dica) return;
+    const t = campo.value.trim();
+    dica.textContent = t === '' ? 'Comece a digitar: aparecem os nomes conhecidos.'
+      : nomeConhecido(t, fontes()) || !lista.hidden ? '' : 'Nome novo: entra na sua lista ao salvar o treino.';
+    dica.hidden = dica.textContent === '';
+  };
+  const escolher = (nome) => {
+    campo.value = nome;
+    campo.dispatchEvent(new Event('input', { bubbles: true }));
+    campo.dispatchEvent(new Event('change', { bubbles: true }));
+    fechar();
+    explicar();
+  };
+  const segurarFoco = (ev) => ev.preventDefault();
+  const desenharLista = () => {
+    if (document.activeElement !== campo) { fechar(); return; }
+    const salvos = new Set(nomesDaConta().map((n) => n.toLowerCase()));
+    itens = sugerirNomes(campo.value, fontes());
+    if (itens.length === 0) { fechar(); return; }
+    if (ativo >= itens.length) ativo = itens.length - 1;
+    lista.replaceChildren(...itens.map((s, i) => h('div', { class: 'nome-sug', id: `${id}-${i}`, role: 'option', 'aria-selected': String(i === ativo) },
+      h('button', { type: 'button', class: 'nome-sug-escolher', tabindex: '-1', onmousedown: segurarFoco, onpointerdown: segurarFoco, onclick: () => escolher(s.nome) },
+        h('span', { class: 'nome-sug-texto', texto: s.nome }),
+        s.seu ? h('span', { class: 'nome-sug-selo', texto: 'Seu' }) : null),
+      salvos.has(s.nome.toLowerCase()) ? h('button', {
+        type: 'button', class: 'nome-sug-tirar', tabindex: '-1', 'aria-label': `Tirar “${s.nome}” da sua lista`, onmousedown: segurarFoco, onpointerdown: segurarFoco,
+        onclick: () => { mudar((e) => definirConfig(e, 'exerciciosSalvos', JSON.stringify(tirarNome(nomesDaConta(), s.nome)))); desenharLista(); explicar(); },
+      }, icone('fechar')) : null)));
+    lista.hidden = false;
+    campo.setAttribute('aria-expanded', 'true');
+    if (ativo >= 0) campo.setAttribute('aria-activedescendant', `${id}-${ativo}`); else campo.removeAttribute('aria-activedescendant');
+  };
+  campo.addEventListener('input', () => { ativo = -1; desenharLista(); explicar(); });
+  campo.addEventListener('focus', () => { desenharLista(); explicar(); });
+  // Fecha um pouco depois: no iPhone o toque na sugestao chega depois do blur.
+  campo.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== campo) fechar(); }, 250));
+  campo.addEventListener('keydown', (ev) => {
+    if (lista.hidden || itens.length === 0) return;
+    if (ev.key === 'ArrowDown') { ev.preventDefault(); ativo = ativo + 1 >= itens.length ? -1 : ativo + 1; desenharLista(); }
+    else if (ev.key === 'ArrowUp') { ev.preventDefault(); ativo = ativo - 1 < -1 ? itens.length - 1 : ativo - 1; desenharLista(); }
+    else if (ev.key === 'Enter' && ativo >= 0) { ev.preventDefault(); ev.stopImmediatePropagation(); escolher(itens[ativo].nome); }
+    else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopImmediatePropagation(); fechar(); }
+  });
+  explicar();
+  return h('div', { class: 'nome-com-sugestoes' }, campo, lista, dica);
 }
 
 function abrirAjustes() {
