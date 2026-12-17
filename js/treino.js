@@ -1,3 +1,5 @@
+import * as MF from './modelo-forca.js';
+
 // Treino com sobrecarga progressiva (04/11/2026). Regras puras.
 //
 // O plano mora na configuracao `treinoPlano` e cada dia treinado em
@@ -166,6 +168,10 @@ export function lerSessao(texto) {
         const n = s.aquecer?.[id];
         return [id, Number.isInteger(n) && n >= 0 && n <= 20 ? n : l.filter((x) => x.t === 'a').length];
       })),
+      // o descanso PROGRAMADO de cada exercicio no dia (18/12/2026): o do plano quando a 1a serie foi
+      // gravada; null = pelo feeling. Nunca o tempo real nem os dias sem treinar.
+      descansos: Object.fromEntries(Object.entries(s.descansos ?? {})
+        .filter(([id, d]) => exercicios[id] && (d === null || (Number.isFinite(d) && d >= 15 && d <= 600)))),
       atualizadoEm: typeof s.atualizadoEm === 'string' ? s.atualizadoEm : '',
     };
   } catch {
@@ -352,7 +358,7 @@ export function roteiro(exercicio, total = 0) {
  *  - rest-pause: a serie principal no teto, com as pausas feitas.
  * `faltam` e quantas repeticoes separam o dia da carga nova.
  */
-export function progressao(exercicio, series) {
+export function progressao(exercicio, series, dia = null) {
   const validas = feitas(series);
   const semTipo = validas.filter((s) => !s.t);
   if (semTipo.length === 0) return null;
@@ -381,21 +387,19 @@ export function progressao(exercicio, series) {
     completo = trabalho.length >= exercicio.series;
     const fechou = completo && faltam === 0;
     const nova = proximaCarga(exercicio, carga);
-    const previstas = repsPrevistas(exercicio, forcaDaSerie(exercicio, trabalho[0]), nova);
+    // Cabe = pelo modelo da pessoa (historico + a serie deste dia), a chance de a 1a serie na carga nova
+    // chegar ao minimo da faixa e de P_SUBIR (60%) ou mais. Nao cabe: fica, passa do teto e o app diz com
+    // quantas reps cabe e se um peso do meio ja serve (18/12/2026; antes: Epley com 1 rep de tolerancia).
+    const decisao = chanceDaCarga(exercicio, trabalho[0], nova, dia);
     let segura = null;
-    // Cabe = a 1a serie na carga nova da o minimo (1 rep abaixo ainda vale: a dupla progressao recomeca
-    // dali). Mais longe que isso e salto grande: fica, e diz qual carga intermediaria ja caberia.
-    if (fechou && previstas !== null && previstas < faixa.min - 1) {
-      const f1 = forcaDaSerie(exercicio, trabalho[0]);
+    if (fechou && decisao.chance < MF.P_SUBIR) {
       const passo = passoDeCarga(carga);
       const meio = [arredondar(carga + passo), Math.round((carga + passo / 2) * 2) / 2]
         .filter((c) => c > carga && c < nova - 1e-9)
-        .find((c) => (repsPrevistas(exercicio, f1, c) ?? 0) >= faixa.min - 1) ?? null;
-      segura = { motivo: 'naoCabe', previstas, precisa: repsParaCaber(exercicio, carga, nova, faixa.min - 1.5), meio };
-    } else if (fechou && (exercicio.contexto?.falhas ?? []).some((c) => Math.abs(c - nova) < 1e-9) && trabalho[0].reps < faixa.max + 2) {
-      segura = { motivo: 'tentou', previstas, precisa: faixa.max + 2 };
+        .find((c) => chanceDaCarga(exercicio, trabalho[0], c, dia).chance >= MF.P_SUBIR) ?? null;
+      segura = { motivo: 'naoCabe', previstas: decisao.previstas, chance: decisao.chance, precisa: repsParaACarga(exercicio, trabalho[0], nova, dia), meio };
     }
-    return { carga, nova, sobe: fechou && segura === null, faltam, completo, fechou, segura, previstas };
+    return { carga, nova, sobe: fechou && segura === null, faltam, completo, fechou, segura, previstas: decisao.previstas, chance: decisao.chance };
   } else {
     for (let i = 0; i < exercicio.series; i += 1) faltam += Math.max(0, faixa.max - (trabalho[i]?.reps ?? 0));
     completo = trabalho.length >= exercicio.series;
@@ -473,7 +477,7 @@ export function regraDaCarga(exercicio) {
  */
 export function planoDeHoje(exercicio, ultima, total = 0) {
   const faixa = faixaDe(exercicio);
-  const p = ultima ? progressao(exercicio, ultima.series) : null;
+  const p = ultima ? progressao(exercicio, ultima.series, ultima.dia ?? null) : null;
   const validas = ultima ? feitas(ultima.series) : [];
   const trabalho = p ? validas.filter((s) => !s.t && s.carga === p.carga) : [];
   const anteriores = { m: validas.filter((s) => s.t === 'm'), d: validas.filter((s) => s.t === 'd') };
@@ -569,13 +573,11 @@ export function planoDeHoje(exercicio, ultima, total = 0) {
   }
   if (inteligente && tipo === 'subir') {
     const r1 = passos.find((x) => !x.t)?.alvo.reps ?? faixa.min;
-    texto = `Suba para ${fmtKg(carga)}: você fechou ${faixa.max} na 1ª série com ${fmtKg(p.carga)}. Pela sua força, ~${r1} reps.`;
+    texto = `Suba para ${fmtKg(carga)}: você fechou ${faixa.max} na 1ª série com ${fmtKg(p.carga)}. Pela sua força, ~${r1} reps (${pct(p.chance)} de chance de chegar a ${faixa.min}).`;
     return { tipo, carga, faixa, passos, texto, segura: null };
   }
   if (inteligente && tipo === 'bater' && p.segura) {
-    texto = p.segura.motivo === 'naoCabe'
-      ? `Mantenha ${fmtKg(carga)}: ${fmtKg(p.nova)} ainda não cabe (daria ~${p.segura.previstas} reps). Cabe com ${p.segura.precisa} na 1ª série.${p.segura.meio ? ` Se tiver ${fmtKg(p.segura.meio)}, ela já serve.` : ''}`
-      : `Mantenha ${fmtKg(carga)}: na última tentativa com ${fmtKg(p.nova)} a 1ª série não chegou a ${faixa.min}. Suba com folga: ${p.segura.precisa} na 1ª.`;
+    texto = `Mantenha ${fmtKg(carga)}: ${fmtKg(p.nova)} ainda não cabe (daria ~${p.segura.previstas} reps; ${pct(p.segura.chance)} de chance de chegar a ${faixa.min}).${p.segura.precisa ? ` Cabe com ${p.segura.precisa} na 1ª série.` : ''}${p.segura.meio ? ` Se tiver ${fmtKg(p.segura.meio)}, ela já serve.` : ''}`;
     return { tipo, carga, faixa, passos, texto, segura: p.segura };
   }
   if (tipo === 'subir') {
@@ -1168,38 +1170,139 @@ export function tendenciaRobusta(pontos) {
   return { porSemana: (mediana(inclinacoes) ?? 0) * 7, tau: pares > 0 ? concordam / pares : 0 };
 }
 
-// O perfil de quem treina (17/12/2026): sai dos treinos dele, nao de tabela.
-//  - queda: quanto as reps caem da 1a para a 2a serie na mesma carga (mediana de todos os exercicios).
-//    Na falha isso e normal; serve para a meta de cada serie e para ver quando um exercicio cai demais;
-//  - limite: quantos treinos sem recorde ja e estagnacao PARA ELE: 1,5x o intervalo normal entre os
-//    recordes dele (mediana), de 3 a 6. Quem bate recorde todo treino estagna com 3; quem leva 3
-//    treinos para cada recorde, so com 5;
-//  - treinos: quantos treinos anotados entraram na conta.
+// O perfil de quem treina (18/12/2026): sai dos treinos dele, nao de tabela.
+//  - parametros: a relacao carga x reps (c), o erro tipico entre treinos (te), quanto o nivel e a
+//    tendencia mudam por semana (qn, qb) e a tendencia de partida (b0), ajustados juntos em todos os
+//    exercicios pela qualidade das previsoes (modelo-forca.js);
+//  - retencao: quanto as reps da 2a serie ficam da 1a (mediana e desvio robusto), para o descanso;
+//  - taxaDeRecorde: a fracao dos treinos que bate recorde (com 1 de priori de cada lado);
+//  - recuperacao: se, nos dados dele, treinar o musculo com 2 dias ou menos de intervalo derruba a 1a serie;
+//  - queda/limite/intervaloEntreRecordes: o que a tela e as regras antigas ainda leem.
 export const QUEDA_PADRAO = 0.85;
+const CACHE_DO_MODELO = new Map();
+const lembrar = (chave, fazer) => {
+  if (CACHE_DO_MODELO.has(chave)) return CACHE_DO_MODELO.get(chave);
+  const v = fazer();
+  if (CACHE_DO_MODELO.size > 300) CACHE_DO_MODELO.clear();
+  CACHE_DO_MODELO.set(chave, v);
+  return v;
+};
+const chaveDasObs = (obs) => obs.map((o) => `${o.dia}:${o.carga}:${o.reps}${o.censurada ? 'c' : ''}`).join('|');
+export const semanaDoDia = (dia) => Date.UTC(...partesDoDia(dia)) / 604_800_000;
+const pct = (x) => `${Math.round((x ?? 0) * 100)}%`;
+
+/**
+ * As medidas do exercicio para o modelo: a 1a serie de trabalho de cada treino (carga efetiva, reps, se
+ * chegou no teto da faixa = "pelo menos"), a retencao da 2a serie na mesma carga e o descanso
+ * PROGRAMADO gravado no dia. Treino sem carga num exercicio que nao e de peso do corpo fica fora (conta
+ * em reps, nao em kg). O que vem antes do `desde` (o exercicio mudou de jeito) tambem.
+ */
+export function observacoesDoExercicio(ex, sessoes, antesDe = '9999-12-31') {
+  const faixa = faixaDe(ex);
+  const corpo = fracaoDoCorpo(ex) > 0;
+  const obs = [];
+  for (const s of [...sessoes].sort((a, b) => (a.dia < b.dia ? -1 : 1))) {
+    if (s.dia >= antesDe || (ex.desde && s.dia < ex.desde)) continue;
+    const trabalho = feitas(s.exercicios[ex.id]).filter((x) => !x.t);
+    if (trabalho.length === 0) continue;
+    const [a, b] = trabalho;
+    if (!corpo && !(a.carga > 0)) continue;
+    obs.push({
+      dia: s.dia, semana: semanaDoDia(s.dia), carga: cargaEfetiva(ex, a.carga), cargaAnotada: a.carga, reps: a.reps,
+      censurada: a.reps >= faixa.max, retencao: b && b.carga === a.carga && a.reps > 0 ? b.reps / a.reps : null,
+      descanso: s.descansos?.[ex.id] ?? null,
+    });
+  }
+  return obs;
+}
+/** Os parametros do exercicio (c e te proprios, puxados para os da pessoa). */
+const parametrosDoExercicio = (obs, pessoa) => (obs.length === 0
+  ? { ...pessoa, kFonte: 'pessoa', mudancas: 0, repeticoes: 0 }
+  : lembrar(`e|${chaveDasObs(obs)}|${JSON.stringify(pessoa)}`, () => MF.ajustarDoExercicio(obs, pessoa)));
+/** O intervalo tipico entre os treinos do exercicio, em semanas (mediana; 1 sem historico). */
+const intervaloTipico = (obs) => {
+  const d = obs.slice(1).map((o, i) => o.semana - obs[i].semana).filter((x) => x > 0);
+  return d.length ? Math.min(4, Math.max(0.3, mediana(d))) : 1;
+};
+
+/**
+ * A lista de medidas com a serie do dia por ultimo (no lugar da do mesmo dia, se ja estava), os
+ * parametros e a semana do proximo treino: hoje, se o dia ainda nao tem treino deste exercicio; senao, o
+ * dia + o intervalo tipico.
+ */
+function medidasComASerie(ex, primeira, dia) {
+  const m = ex.contexto?.modelo;
+  const base = m?.obs ?? [];
+  const p = m?.p ?? MF.PADRAO;
+  const faixa = faixaDe(ex);
+  const nova = { carga: cargaEfetiva(ex, primeira.carga), cargaAnotada: primeira.carga, reps: primeira.reps, censurada: primeira.reps >= faixa.max };
+  const intervalo = intervaloTipico(base);
+  let lista;
+  if (dia) {
+    lista = [...base.filter((o) => o.dia < dia), { ...nova, dia, semana: semanaDoDia(dia) }];
+  } else {
+    const ult = base.at(-1);
+    const mesma = ult && Math.abs(ult.carga - nova.carga) < 1e-9 && ult.reps === nova.reps;
+    lista = mesma ? base : [...base, { ...nova, dia: null, semana: ult ? ult.semana + intervalo : 0 }];
+  }
+  const ultSemana = lista.at(-1).semana;
+  const proxima = m?.semanaHoje && m.semanaHoje > ultSemana + 1e-9 ? m.semanaHoje : ultSemana + intervalo;
+  return { lista, p, proxima };
+}
+/** Chance de a 1a serie numa carga chegar ao minimo da faixa no proximo treino, e as reps esperadas. */
+export function chanceDaCarga(ex, primeira, carga, dia = null) {
+  const { lista, p, proxima } = medidasComASerie(ex, primeira, dia);
+  const est = MF.filtrar(lista, p);
+  const prev = MF.prever(est, cargaEfetiva(ex, carga), proxima, p);
+  return { chance: MF.chanceDeAtingir(prev, faixaDe(ex).min), previstas: Math.max(0, Math.round(prev.reps)), prev };
+}
+/** As reps na 1a serie (na carga de agora) que fazem a carga nova caber (chance >= P_SUBIR). */
+export function repsParaACarga(ex, primeira, nova, dia = null) {
+  for (let r = primeira.reps + 1; r <= primeira.reps + 25; r += 1) {
+    if (chanceDaCarga(ex, { ...primeira, reps: r }, nova, dia).chance >= MF.P_SUBIR) return r;
+  }
+  return null;
+}
+
 export function perfilDeTreino(plano, sessoes, hoje = '9999-12-31', pesoCorporal = null) {
-  const quedas = [];
-  const intervalos = [];
+  const porId = new Map(plano.dias.flatMap((d) => d.exercicios.map((e) => [e.id, e])));
+  const series = [];
+  const retencoes = [];
   let treinos = 0;
-  for (const ex of plano.dias.flatMap((d) => d.exercicios)) {
+  for (const ex of porId.values()) {
     if (!progressaoInteligente(ex)) continue;
-    const comPeso = { ...ex, contexto: { pesoCorporal } };
-    const hist = historicoDoExercicio(comPeso, sessoes, hoje);
-    treinos += hist.length;
-    for (const h of hist) if (h.s2 !== null && h.s1 > 0) quedas.push(Math.min(1.2, Math.max(0.4, h.s2 / h.s1)));
+    const obs = observacoesDoExercicio({ ...ex, contexto: { pesoCorporal } }, sessoes, hoje);
+    treinos += obs.length;
+    if (obs.length > 0) series.push({ ex, obs });
+    for (const o of obs) if (o.retencao !== null) retencoes.push(Math.min(1.2, Math.max(0.3, o.retencao)));
+  }
+  const parametros = lembrar(`p|${series.map((x) => chaveDasObs(x.obs)).join('#')}`, () => MF.ajustarParametros(series.map((x) => x.obs)));
+  let recordes = 0;
+  let chances = 0;
+  const amostras = [];
+  for (const { ex, obs } of series) {
+    const est = MF.filtrar(obs, parametrosDoExercicio(obs, parametros));
     let melhor = null;
-    let desde = 0;
-    for (const h of hist) {
-      if (melhor === null) { melhor = h.indice; continue; }
-      desde += 1;
-      if (h.indice > melhor * 1.01) { intervalos.push(desde); desde = 0; melhor = h.indice; }
+    const { grupo } = musculoDoExercicio(ex);
+    for (const passo of est.passos) {
+      if (melhor !== null) { chances += 1; if (passo.y > melhor + 1e-9) recordes += 1; }
+      melhor = melhor === null ? passo.y : Math.max(melhor, passo.y);
+      if (passo.v !== null && !passo.foraDaCurva && !passo.censurada) amostras.push({ dias: descansoDoMusculo(grupo, sessoes, passo.dia, porId), v: passo.v });
     }
   }
-  const q = quedas.length >= 4 ? mediana(quedas) : QUEDA_PADRAO;
-  const intervalo = intervalos.length >= 3 ? mediana(intervalos) : null;
+  const retencao = MF.robusto(retencoes);
+  const taxaDeRecorde = (recordes + 1) / (chances + 2);
+  // Quantos treinos sem recorde, no ritmo dele, ja sao raros (< 20% de chance): (1 - p)^g < 0,2.
+  let limite = 2;
+  while ((1 - taxaDeRecorde) ** limite >= 0.2 && limite < 12) limite += 1;
   return {
-    queda: Math.round(Math.min(1, q) * 100) / 100,
-    limite: intervalo === null ? 3 : Math.min(6, Math.max(3, Math.ceil(intervalo * 1.5))),
-    intervaloEntreRecordes: intervalo,
+    queda: retencao.n >= 4 ? Math.round(Math.min(1, retencao.mediana) * 100) / 100 : QUEDA_PADRAO,
+    retencao,
+    parametros,
+    taxaDeRecorde: Math.round(taxaDeRecorde * 100) / 100,
+    limite,
+    intervaloEntreRecordes: chances >= 3 ? Math.round((1 / taxaDeRecorde) * 10) / 10 : null,
+    recuperacao: MF.efeitoDaRecuperacao(amostras),
     treinos,
   };
 }
@@ -1241,7 +1344,11 @@ export function contextoDoExercicio(ex, { sessoes = [], hoje = '9999-12-31', pla
   const porId = plano ? new Map(plano.dias.flatMap((d) => d.exercicios.map((e) => [e.id, e]))) : null;
   const descansos = {};
   if (porId) for (const s of sessoes) if (s.dia < hoje && feitas(s.exercicios[ex.id]).length > 0) descansos[s.dia] = descansoDoMusculo(grupo, sessoes, s.dia, porId);
+  const comPeso = { ...ex, contexto: { pesoCorporal } };
+  const obs = observacoesDoExercicio(comPeso, sessoes, hoje);
+  const pessoa = perfil?.parametros ?? MF.PADRAO;
   return {
+    modelo: { obs, p: parametrosDoExercicio(obs, pessoa), semanaHoje: hoje < '9999' ? semanaDoDia(hoje) : null },
     pesoCorporal: pesoCorporal > 0 ? pesoCorporal : null,
     cargas: [...cargas].sort((a, b) => a - b),
     falhas,
@@ -1253,159 +1360,167 @@ export function contextoDoExercicio(ex, { sessoes = [], hoje = '9999-12-31', pla
   };
 }
 
-const NIVEIS = ['baixa', 'media', 'alta'];
-const baixarChance = (c, motivo) => (c ? { nivel: NIVEIS[Math.max(0, NIVEIS.indexOf(c.nivel) - 1)], motivo } : c);
-
 /**
- * A leitura da evolucao do exercicio (refeita em 17/12/2026). Sobre o historico do jeito de agora:
- *  - recorde: forca da melhor serie ou indice (2 primeiras series) passou o melhor em 1%, ou a 1a serie
- *    fez mais reps numa carga ja usada; `estagnado` = treinos seguidos sem recorde;
- *  - tendencia: Theil-Sen + Kendall no indice das ultimas 8 semanas (3 treinos ou mais). Sobe/cai so
- *    com 0,5%/semana E os treinos concordando (tau >= 0,3): oscilacao nao vira tendencia;
- *  - regressao: os 2 ultimos treinos 3% abaixo da base (a mediana dos 3 de antes). Volta de pausa
- *    (mais de 14 dias sem o exercicio) nao e regressao: e destreino, e a leitura diz isso;
- *  - causa provavel: o musculo tinha treinado na vespera (descanso de 1 dia ou menos);
- *  - alertas: a 1a serie parou antes da falha (a 2a, na mesma carga, fez mais reps); queda entre series
- *    muito maior que a normal da pessoa (descanso curto);
- *  - estagnacao no limite DA PESSOA (perfil), um treino antes no musculo prioridade; musculo em
- *    manutencao nao estagna (segurar a forca ja cumpre);
- *  - chance de evoluir hoje cai um nivel se o musculo treinou ontem ou se faz tempo.
- * Recomendacao (uma so, nesta ordem): carga liberada > teto fechado sem caber > regressao > estagnacao >
- * manutencao > subindo > quanto falta > manter. Nada muda sozinho no plano; a fadiga se resolve com
+ * A leitura da evolucao do exercicio (refeita em 18/12/2026 sobre o modelo de forca, modelo-forca.js).
+ *  - classe (com a certeza): evolucao confirmada, tendencia positiva, estavel (sem problema enquanto os recordes estao no ritmo; "mantendo" no
+ *    musculo em manutencao), possivel estagnacao (sem recorde alem do ritmo dele), queda confirmada, dados
+ *    insuficientes. Os limites saem do erro tipico DA PESSOA naquele exercicio, nao de numeros fixos;
+ *  - quantos treinos faltam para confirmar uma tendencia (depende do ruido e da frequencia dele);
+ *  - recuperacao: queda num treino so = fadiga possivel (um treino nao confirma nada); queda confirmada
+ *    depois de mais de 28 dias sem o exercicio = destreino provavel (Bosquet et al., 2013); musculo com
+ *    2 dias ou menos de intervalo SO vira causa se os dados dele mostram esse efeito;
+ *  - descanso entre series: o programado, contra a retencao tipica dele;
+ *  - chance de recorde hoje: a previsao do modelo contra o melhor nivel ate hoje.
+ * Recomendacao (uma so): carga liberada > teto fechado sem caber > queda > estagnacao > manutencao >
+ * evoluindo > quanto falta > sem conclusao > manter. Nada muda sozinho no plano; a fadiga se resolve com
  * series e descanso (a falha continua sendo a regua), nunca com "parar antes".
  */
+const NIVEL_DA_CHANCE = (p) => (p >= 0.6 ? 'alta' : p >= 0.35 ? 'media' : 'baixa');
 export function analiseDoExercicio(exercicio, sessoes, hoje) {
   const ctx = exercicio.contexto ?? {};
   const todos = historicoDoExercicio(exercicio, exercicio.desde ? sessoes.filter((s) => s.dia >= exercicio.desde) : sessoes, hoje);
-  // Treino sem carga anotada (0 kg) num exercicio que nao e de peso do corpo conta em reps, nao em kg:
-  // misturado com os de carga, viraria uma queda falsa. Havendo treino com carga, so eles entram.
   const hist = fracaoDoCorpo(exercicio) === 0 && todos.some((h) => h.carga > 0) ? todos.filter((h) => h.carga > 0) : todos;
   const ultima = ultimaVez(exercicio, sessoes, hoje);
-  const prog = ultima ? progressao(exercicio, ultima.series) : null;
+  const prog = ultima ? progressao(exercicio, ultima.series, ultima.dia ?? null) : null;
   const faixa = faixaDe(exercicio);
   const inteligente = progressaoInteligente(exercicio);
   const base = { treinos: hist.length, historico: hist.slice(-8).map(({ trabalho, ...h }) => h), alertas: [] };
-  if (hist.length === 0) {
+  const obs = observacoesDoExercicio(exercicio, sessoes, hoje);
+  if (hist.length === 0 || obs.length === 0) {
     if (prog?.sobe) {
-      return { ...base, fase: 'inicio', tendencia: null, estagnado: 0, recorde: null, previsao: null, chance: { nivel: 'alta', motivo: 'o anotado no plano já fecha o teto' },
+      return { ...base, fase: 'inicio', classe: 'insuficiente', certeza: null, tendencia: null, estagnado: 0, recorde: null, previsao: null, chance: { nivel: 'alta', motivo: 'o anotado no plano já fecha o teto' },
         recomendacao: { tipo: 'subir', texto: `Carga liberada: suba para ${fmtKg(prog.nova)}.` } };
     }
-    return { ...base, fase: 'inicio', tendencia: null, estagnado: 0, recorde: null, previsao: null, chance: null,
+    return { ...base, fase: 'inicio', classe: 'insuficiente', certeza: null, tendencia: null, estagnado: 0, recorde: null, previsao: null, chance: null,
       recomendacao: { tipo: 'primeira', texto: `Primeiro registro: uma carga que dê ${faixa.min}–${faixa.max} reps até a falha. O que sair vira a referência.` } };
   }
-  const n = hist.length;
-  const ult = hist[n - 1];
-
-  // Recordes, do mais velho ao mais novo.
-  let melhor = null;
-  let melhorIndice = 0;
-  let semRecorde = 0;
-  const s1NaCarga = new Map();
-  for (const h of hist) {
-    const s1Antes = s1NaCarga.get(h.carga);
-    const recorde = melhor === null || h.forca > melhor.forca * 1.01 || h.indice > melhorIndice * 1.01 || (s1Antes !== undefined && h.s1 > s1Antes);
-    if (recorde) semRecorde = 0; else semRecorde += 1;
-    if (melhor === null || h.forca > melhor.forca) melhor = h;
-    melhorIndice = Math.max(melhorIndice, h.indice);
-    s1NaCarga.set(h.carga, Math.max(s1Antes ?? 0, h.s1));
-  }
-
-  // Tendencia robusta nas ultimas 8 semanas.
-  const recentes = hist.filter((h) => diasEntre(h.dia, hoje) <= 56);
-  let tendencia = null;
-  if (recentes.length >= 3) {
-    const t = tendenciaRobusta(recentes.map((h) => ({ x: diasEntre(recentes[0].dia, h.dia), y: h.indice })));
-    const media = recentes.reduce((s, h) => s + h.indice, 0) / recentes.length;
-    const pct = media > 0 ? (t.porSemana / media) * 100 : 0;
-    const direcao = pct >= 0.5 && t.tau >= 0.3 ? 'sobe' : pct <= -0.5 && t.tau <= -0.3 ? 'cai' : 'estavel';
-    tendencia = { kgSemana: arredondar(t.porSemana), pctSemana: arredondar(pct), direcao, confianca: recentes.length >= 5 && Math.abs(t.tau) >= 0.6 ? 'alta' : 'media', treinos: recentes.length };
-  }
-
-  // Regressao: os 2 ultimos abaixo da base. A pausa longa antes deles e destreino, nao regressao.
-  const pausa = n >= 2 ? diasEntre(hist[n - 2].dia, ult.dia) : 0;
-  let regressao = null;
-  if (n >= 5) {
-    // Base robusta: a mediana dos 3 treinos de antes (um treino estranho la atras nao vira base).
-    const baseIdx = mediana(hist.slice(n - 5, n - 2).map((h) => h.indice));
-    if (baseIdx > 0 && ult.indice < baseIdx * 0.97 && hist[n - 2].indice < baseIdx * 0.97) regressao = { pct: arredondar((1 - ult.indice / baseIdx) * 100) };
-  } else if (n >= 3) {
-    // Pouco historico: duas quedas seguidas de mais de 3%, cada treino contra o anterior.
-    const [a, b, c] = hist.slice(n - 3);
-    if (b.indice < a.indice * 0.97 && c.indice < b.indice * 0.97) regressao = { pct: arredondar((1 - c.indice / a.indice) * 100) };
-  }
-  const causa = regressao
-    ? (pausa > 14 ? 'pausa' : (ctx.descansos?.[ult.dia] ?? 9) <= 1 || (ctx.descansos?.[hist[n - 2].dia] ?? 9) <= 1 ? 'descanso' : null)
-    : null;
-
-  // Alertas do ultimo treino (na falha, o desempenho diz o que aconteceu).
-  const alertas = [];
-  if (inteligente) {
-    const naCarga = ult.trabalho.filter((x) => x.carga === ult.carga);
-    const k = naCarga.findIndex((x, i) => i > 0 && x.reps > naCarga[0].reps);
-    if (k > 0) alertas.push({ tipo: 'falha', texto: `No treino anterior a ${k + 1}ª série fez ${naCarga[k].reps} e a 1ª ${naCarga[0].reps}, com a mesma carga: a 1ª parou antes da falha. Leve a 1ª até a falha: é ela que libera a carga.` });
-    const queda = ctx.perfil?.queda ?? QUEDA_PADRAO;
-    if (k <= 0 && ult.s2 !== null && ult.s1 >= 4 && ult.s2 / ult.s1 < queda - 0.2) {
-      alertas.push({ tipo: 'descanso', texto: `Da 1ª para a 2ª série caiu de ${ult.s1} para ${ult.s2} reps, bem mais que o seu normal (~${Math.round((1 - queda) * 100)}%). Descanse mais entre as séries${exercicio.descansoS && exercicio.descansoS < 150 ? ` (hoje ${relogio(exercicio.descansoS)}; tente 2:30–3:00)` : ''}.` });
-    }
-  }
-
-  // Previsao: no ritmo de reps da 1a serie na mesma carga, quantos treinos ate fechar.
-  const ganhos = [];
-  for (let i = 1; i < n; i += 1) if (hist[i].carga === hist[i - 1].carga) ganhos.push(hist[i].s1 - hist[i - 1].s1);
-  const ganhoMedio = ganhos.length > 0 ? ganhos.reduce((t, g) => t + g, 0) / ganhos.length : null;
-  let previsao = null;
-  if (prog && !prog.sobe && (prog.faltam > 0 || prog.segura)) {
-    const falta1 = prog.segura ? Math.max(0, (prog.segura.precisa ?? faixa.max) - ult.s1) : inteligente ? Math.max(0, faixa.max - ult.s1) : prog.faltam;
-    previsao = { faltam: prog.faltam, treinos: ganhoMedio !== null && ganhoMedio > 0 && falta1 > 0 ? Math.max(1, Math.ceil(falta1 / ganhoMedio)) : null, cargaNova: prog.nova };
-  }
-
+  const pessoa = ctx.perfil?.parametros ?? MF.PADRAO;
+  const p = parametrosDoExercicio(obs, pessoa);
+  const est = MF.filtrar(obs, p);
+  const n = obs.length;
+  const ult = obs[n - 1];
+  const ultHist = hist[hist.length - 1];
   const manutencao = ctx.prioridade === 'manutencao';
   const prioridade = ctx.prioridade === 'prioridade';
-  const limite = Math.max(2, (ctx.perfil?.limite ?? 3) - (prioridade ? 1 : 0));
-  const estagnado = !manutencao && semRecorde >= limite;
-  const fase = regressao ? 'regredindo' : estagnado ? 'estagnado' : manutencao && tendencia?.direcao !== 'sobe' ? 'manutencao'
-    : tendencia?.direcao === 'sobe' || semRecorde === 0 ? 'evoluindo' : 'estavel';
+
+  // Recordes no nivel do modelo (mais reps na mesma carga tambem e recorde).
+  let melhorY = null;
+  let semRecorde = 0;
+  for (const x of est.passos) {
+    if (melhorY !== null && x.y > melhorY + 1e-9) semRecorde = 0; else if (melhorY !== null) semRecorde += 1;
+    melhorY = melhorY === null ? x.y : Math.max(melhorY, x.y);
+  }
+  let melhor = null;
+  for (const h of hist) if (melhor === null || h.forca > melhor.forca) melhor = h;
+
+  // A conclusao (evoluindo, parado, caindo) sai so dos dados: a tendencia de partida vira 0. A de partida
+  // da pessoa (b0, aprendida do historico dela) melhora a previsao, mas com 2 treinos ela sozinha diria
+  // "tendencia positiva" sem nenhum dado mostrar isso.
+  const estDados = MF.filtrar(obs, { ...p, b0: 0 });
+  const cls = MF.classificar(estDados, p, { manutencao, prioridade, semRecorde, taxaDeRecorde: ctx.perfil?.taxaDeRecorde ?? 0.5 });
+  const intervalo = intervaloTipico(obs);
+  const b = estDados.inclinacao;
+  const forcaAgora = Math.exp(est.nivel);
+  const tendencia = n >= 2 ? {
+    kgSemana: arredondar(forcaAgora * b), pctSemana: Math.round(b * 1000) / 10,
+    direcao: cls.classe === 'evolucao' || cls.classe === 'tendencia' ? 'sobe' : cls.classe === 'queda' ? 'cai' : 'estavel',
+    confianca: cls.certeza, treinos: n,
+    intervalo90: [Math.round((b - 1.645 * cls.se) * 1000) / 10, Math.round((b + 1.645 * cls.se) * 1000) / 10],
+  } : null;
+  const precisa = MF.treinosParaConfirmar(p.te, Math.max(Math.abs(b), cls.delta), intervalo);
+  const confirmarEm = precisa === null ? null : { treinos: precisa, faltam: Math.max(0, precisa - n), semanas: Math.ceil(Math.max(0, precisa - n) * intervalo) };
+
+  // Recuperacao entre treinos (o que os dados permitem dizer).
+  // A pausa que pesa e a de antes dos treinos que cairam (os 2 ultimos intervalos).
+  const gap = Math.max(n >= 2 ? Math.round((ult.semana - obs[n - 2].semana) * 7) : 0, n >= 3 ? Math.round((obs[n - 2].semana - obs[n - 3].semana) * 7) : 0);
+  const recDoUltimo = ctx.descansos?.[ult.dia] ?? null;
+  const efeitoRec = ctx.perfil?.recuperacao ?? null;
+  const ultimoPasso = est.passos.at(-1);
+  let causa = null;
+  if (cls.classe === 'queda') causa = gap > 28 ? 'pausa' : efeitoRec?.confirmado && recDoUltimo !== null && recDoUltimo <= 2 ? 'recuperacao' : 'semCausa';
+  const pontual = cls.classe !== 'queda' && n >= 2 && !ult.censurada && ultimoPasso.inov !== null && ultimoPasso.inov <= -1.645;
+
+  // Alertas do ultimo treino.
+  const alertas = [];
+  if (inteligente && ultHist) {
+    const naCarga = ultHist.trabalho.filter((x) => x.carga === ultHist.carga);
+    const k = naCarga.findIndex((x, i) => i > 0 && x.reps > naCarga[0].reps);
+    if (k > 0) alertas.push({ tipo: 'falha', texto: `No treino anterior a ${k + 1}ª série fez ${naCarga[k].reps} e a 1ª ${naCarga[0].reps}, com a mesma carga: a 1ª parou antes da falha. Leve a 1ª até a falha: é ela que libera a carga.` });
+  }
+  if (pontual) {
+    const talvez = gap > 28 ? ` Vinha de ${gap} dias sem o exercício: depois de uma pausa assim, cair é esperado (destreino).` : recDoUltimo !== null && recDoUltimo <= 2
+      ? (efeitoRec?.confirmado ? ` O músculo tinha treinado há ${recDoUltimo} ${plural(recDoUltimo, 'dia', 'dias')}, e nos seus dados isso derruba a 1ª série.` : ` O músculo tinha treinado há ${recDoUltimo} ${plural(recDoUltimo, 'dia', 'dias')}: pode ser fadiga (treino até a falha atrasa a recuperação em até 24–48 h), mas os seus dados ainda não confirmam.`)
+      : '';
+    alertas.push({ tipo: 'pontual', texto: `O último treino ficou abaixo do previsto (esperado ~${Math.round(ultimoPasso.previsto)}, fez ${ult.reps}). Um treino só não confirma queda.${talvez}` });
+  }
+  const descanso = inteligente ? MF.lerDescanso(obs.filter((o) => o.retencao !== null).map((o) => ({ ret: o.retencao, descanso: o.descanso })), exercicio.descansoS ?? null, ctx.perfil?.retencao ?? null) : null;
+  if (descanso?.acao === 'aumentar') alertas.push({ tipo: 'descanso', texto: `Da 1ª para a 2ª série as reps caem para ${pct(descanso.retencao)} (o seu normal é ${pct(descanso.tipica)}). Com ${relogio(descanso.de)} programado, tente ${relogio(descanso.para)}: a partir de ~2 min a queda entre séries diminui.` });
+  if (descanso?.acao === 'podeReduzir') alertas.push({ tipo: 'descansoLongo', texto: `O descanso de ${relogio(descanso.de)} sobra: as reps da 2ª série ficam no seu normal. ${relogio(descanso.para)} deve dar o mesmo resultado (acima de 90 s não há diferença na hipertrofia), se quiser encurtar o treino.` });
+
+  // Previsao: quando a 1a serie chega no que libera a carga, no ritmo do modelo.
+  let previsao = null;
+  if (prog && !prog.sobe && (prog.faltam > 0 || prog.segura)) {
+    const alvoReps = prog.segura?.precisa ?? faixa.max;
+    const yAlvo = MF.nivelDaSerie(cargaEfetiva(exercicio, prog.carga), alvoReps, p.k);
+    const semanas = b > 0 && cls.pSobe >= 0.75 ? (yAlvo - est.nivel) / b : null;
+    previsao = { faltam: prog.faltam, treinos: semanas !== null && semanas > 0 ? Math.max(1, Math.ceil(semanas / intervalo)) : semanas !== null ? 1 : null, cargaNova: prog.nova };
+  }
+
+  // Chance de recorde hoje (o modelo, ajustado pela recuperacao so se o efeito dele estiver confirmado).
+  const semanaHoje = hoje < '9999' ? semanaDoDia(hoje) : ult.semana + intervalo;
+  const ajuste = efeitoRec?.confirmado && ctx.descansoHoje !== null && ctx.descansoHoje !== undefined && ctx.descansoHoje <= 2 ? efeitoRec.efeito : 0;
+  const cargaHoje = prog?.sobe ? prog.nova : ult.cargaAnotada;
+  const prevHoje = MF.prever(est, cargaEfetiva(exercicio, cargaHoje), semanaHoje, p, ajuste);
+  const pRecorde = MF.chanceDePassar(prevHoje, melhorY);
+  const longe = Math.round((semanaHoje - ult.semana) * 7);
+  const motivos = [`${pct(pRecorde)} de chance de recorde hoje`];
+  if (ajuste < 0) motivos.push('o músculo treinou há pouco, e nos seus dados isso pesa');
+  if (longe > 28) motivos.push(`faz ${longe} dias que não faz este exercício`);
+  let chance = { nivel: NIVEL_DA_CHANCE(pRecorde), motivo: motivos.join('; '), p: Math.round(pRecorde * 100) / 100 };
+
+  const fase = cls.classe === 'queda' ? 'regredindo' : cls.classe === 'possivelEstagnacao' ? 'estagnado'
+    : cls.classe === 'mantendo' || (manutencao && cls.classe !== 'evolucao' && cls.classe !== 'tendencia') ? 'manutencao'
+      : cls.classe === 'evolucao' || cls.classe === 'tendencia' ? 'evoluindo' : n < 3 ? 'inicio' : 'estavel';
+  const ruido = `±${fmtNumero(Math.round(p.te * 1000) / 10)}%`;
+  const semConclusao = confirmarEm && confirmarEm.faltam > 0
+    ? ` Com o seu ruído neste exercício (${ruido} de um treino para outro), uma tendência se confirma com ~${confirmarEm.treinos} treinos: faltam ${confirmarEm.faltam}.`
+    : '';
 
   let recomendacao;
-  let chance;
   if (prog?.sobe) {
     const r1 = prog.previstas !== null && prog.previstas !== undefined ? Math.min(faixa.max, Math.max(faixa.min, prog.previstas)) : null;
-    recomendacao = { tipo: 'subir', texto: `Carga liberada: suba para ${fmtKg(prog.nova)}.${r1 ? ` Pela sua força, ~${r1} reps na 1ª série.` : ''} Qualquer número de ${faixa.min} a ${faixa.max} vale.` };
-    chance = { nivel: 'alta', motivo: 'o último treino fechou a carga' };
+    recomendacao = { tipo: 'subir', texto: `Carga liberada: suba para ${fmtKg(prog.nova)}.${r1 ? ` Pela sua força, ~${r1} reps na 1ª série (${pct(prog.chance)} de chance de chegar a ${faixa.min}).` : ''} Qualquer número de ${faixa.min} a ${faixa.max} vale.` };
+    chance = { ...chance, nivel: 'alta', motivo: 'o último treino fechou a carga' };
   } else if (prog?.fechou && prog.segura) {
-    recomendacao = { tipo: 'segura', texto: prog.segura.motivo === 'naoCabe'
-      ? `Teto fechado com ${fmtKg(prog.carga)}, mas ${fmtKg(prog.nova)} (+${Math.round((prog.nova / prog.carga - 1) * 100)}%) ainda daria ~${prog.segura.previstas} reps. Fique e passe do teto: com ${prog.segura.precisa} na 1ª série ela cabe.${prog.segura.meio ? ` Se tiver ${fmtKg(prog.segura.meio)}, já serve.` : ''}`
-      : `Teto fechado, mas a última tentativa com ${fmtKg(prog.nova)} não chegou a ${faixa.min} na 1ª. Suba com folga: ${prog.segura.precisa} na 1ª série.` };
-    chance = { nivel: 'alta', motivo: 'você já fecha o teto nesta carga' };
-  } else if (regressao) {
-    const porque = causa === 'pausa' ? ` Vinha de ${pausa} dias sem o exercício: é destreino, volta em 1–2 treinos.`
-      : causa === 'descanso' ? ' O músculo tinha treinado na véspera: falta recuperação, não força.' : '';
-    recomendacao = { tipo: 'queda', texto: `A força caiu nos 2 últimos treinos (${fmtNumero(regressao.pct)}% abaixo da sua base).${porque} Hoje mantenha ${fmtKg(ult.carga)}, todas até a falha, com 1 série a menos. Se cair de novo, uma semana com metade das séries.` };
-    chance = { nivel: 'baixa', motivo: 'queda nos 2 últimos treinos' };
-  } else if (estagnado) {
-    recomendacao = { tipo: 'estagnado', texto: `${semRecorde} treinos sem recorde${ctx.perfil?.intervaloEntreRecordes ? (ctx.perfil.intervaloEntreRecordes <= 1 ? ' (você costuma bater recorde quase todo treino)' : ` (o seu normal é 1 recorde a cada ${fmtNumero(ctx.perfil.intervaloEntreRecordes)} treinos)`) : ''}. Mude uma coisa só por 2–3 semanas: 1 série a menos (todas até a falha) para recuperar, mais descanso entre as séries, ou um método (Pico de contração, Isometria).${prioridade ? ' É músculo prioridade: vale fazê-lo no começo do treino.' : ''}` };
-    chance = { nivel: 'baixa', motivo: `${semRecorde} treinos sem recorde` };
-  } else if (manutencao && tendencia?.direcao !== 'sobe' && !(previsao?.treinos)) {
-    recomendacao = { tipo: 'manutencao', texto: `Em manutenção: segurar a força já cumpre. A carga sobe quando a regra liberar (${regraDaCarga(exercicio)}).` };
-    chance = { nivel: 'media', motivo: 'músculo em manutenção' };
-  } else if (tendencia?.direcao === 'sobe') {
-    recomendacao = { tipo: 'sobe', texto: `Evoluindo: +${fmtNumero(tendencia.pctSemana)}% por semana na força (${tendencia.treinos} treinos). Siga o plano.` };
-    chance = { nivel: 'alta', motivo: 'força subindo nas últimas semanas' };
+    recomendacao = { tipo: 'segura', texto: `Teto fechado com ${fmtKg(prog.carga)}, mas ${fmtKg(prog.nova)} (+${Math.round((prog.nova / prog.carga - 1) * 100)}%) ainda daria ~${prog.segura.previstas} reps (${pct(prog.segura.chance)} de chance de chegar a ${faixa.min}).${prog.segura.precisa ? ` Fique e passe do teto: com ${prog.segura.precisa} na 1ª série ela cabe.` : ' Fique e passe do teto.'}${prog.segura.meio ? ` Se tiver ${fmtKg(prog.segura.meio)}, já serve.` : ''}` };
+  } else if (cls.classe === 'queda') {
+    const porque = causa === 'pausa' ? ` Vinha de ${gap} dias sem o exercício: destreino provável (a força costuma se manter até ~4 semanas parado e cair depois). Volta em poucos treinos.`
+      : causa === 'recuperacao' ? ' O músculo tinha treinado há 2 dias ou menos, e nos seus dados isso derruba a força: falta recuperação, não força.'
+        : ' Os dados não mostram a causa (pausa ou pouca recuperação ficaram de fora).';
+    const quanto = cls.por === 'nivel' ? `com os mesmos ${fmtKg(ult.cargaAnotada)}, ${cls.reps} reps na 1ª série, quando nas últimas 8 semanas já fez ${cls.referencia.reps}${cls.referencia.censurada ? ' ou mais' : ''} (cerca de ${pct(cls.abaixo)} de força a menos)` : cls.por === 'seguidos' ? `os 2 últimos treinos ficaram abaixo do previsto (${pct(cls.abaixo)} a menos)` : `${fmtNumero(tendencia.pctSemana)}% por semana`;
+    recomendacao = { tipo: 'queda', texto: `${cls.certeza === 'provavel' ? 'Queda provável' : 'Queda confirmada'}: ${quanto}.${porque} Hoje mantenha ${fmtKg(ult.cargaAnotada)}, todas até a falha, com 1 série a menos. Se cair de novo, uma semana com metade das séries.` };
+  } else if (cls.classe === 'possivelEstagnacao') {
+    const qual = `Possível estagnação: ${semRecorde} treinos sem recorde, raro no seu ritmo (${pct(cls.semChance)} de chance de acontecer por acaso)`;
+    recomendacao = { tipo: 'estagnado', texto: `${qual}. Mude uma coisa só por 2–3 semanas: 1 série a menos (todas até a falha) para recuperar, mais descanso entre as séries, ou um método (Pico de contração, Isometria).${prioridade ? ' É músculo prioridade: vale fazê-lo no começo do treino.' : ''}` };
+  } else if (fase === 'manutencao') {
+    recomendacao = { tipo: 'manutencao', texto: `Em manutenção: segurar a força já cumpre${cls.classe === 'mantendo' ? ' (e ela está segura)' : ''}. A carga sobe quando a regra liberar (${regraDaCarga(exercicio)}).` };
+  } else if (cls.classe === 'estavel') {
+    recomendacao = { tipo: 'estavel', texto: `Força estável${cls.certeza === 'provavel' ? ' (provável)' : ''}: entre ${fmtNumero(tendencia.intervalo90[0])}% e ${fmtNumero(tendencia.intervalo90[1])}% por semana, e o último recorde ainda está dentro do seu ritmo. Siga o plano: ${regraDaCarga(exercicio)} libera a carga.` };
+  } else if (cls.classe === 'evolucao' || cls.classe === 'tendencia') {
+    recomendacao = { tipo: 'sobe', texto: `${cls.classe === 'evolucao' ? 'Evolução confirmada' : 'Tendência positiva (ainda não confirmada)'}: +${fmtNumero(tendencia.pctSemana)}% por semana na força (${n} treinos).${cls.classe === 'tendencia' ? semConclusao : ''} Siga o plano.` };
   } else if (previsao) {
     recomendacao = { tipo: 'faltam', texto: previsao.treinos
       ? `A carga sobe para ${fmtKg(previsao.cargaNova)} com ${regraDaCarga(exercicio)}: no seu ritmo, ~${previsao.treinos} ${plural(previsao.treinos, 'treino', 'treinos')}.`
-      : `A carga sobe para ${fmtKg(previsao.cargaNova)} com ${regraDaCarga(exercicio)}. Busque +1 rep onde ficou abaixo.` };
-    chance = semRecorde === 0 ? { nivel: 'alta', motivo: 'o último treino foi recorde' } : { nivel: 'media', motivo: 'o último treino não passou o anterior' };
+      : `A carga sobe para ${fmtKg(previsao.cargaNova)} com ${regraDaCarga(exercicio)}. Busque +1 rep onde ficou abaixo.${semConclusao}` };
   } else {
-    recomendacao = { tipo: 'manter', texto: 'Mantenha a carga e busque +1 rep onde ficou abaixo, todas até a falha.' };
-    chance = { nivel: 'media', motivo: 'pouco histórico' };
+    recomendacao = { tipo: 'manter', texto: `Mantenha a carga e busque +1 rep onde ficou abaixo, todas até a falha.${semConclusao}` };
   }
-  if (n < 2 && chance.nivel === 'alta' && !prog?.sobe) chance = { nivel: 'media', motivo: 'só um treino anotado' };
-  // Hoje: o musculo descansou pouco, ou faz tempo que o exercicio nao e feito.
-  const longe = diasEntre(ult.dia, hoje);
-  if (ctx.descansoHoje !== null && ctx.descansoHoje !== undefined && ctx.descansoHoje <= 1) chance = baixarChance(chance, 'o músculo treinou ontem');
-  else if (longe > 14 && longe < 3650) chance = baixarChance(chance, `faz ${longe} dias que não faz este exercício`);
-  return { ...base, alertas, fase, tendencia, estagnado: semRecorde, limite, recorde: melhor ? (({ trabalho, ...h }) => h)(melhor) : null, previsao, chance, recomendacao, regressao, causa };
+  return {
+    ...base, alertas, fase, classe: cls.classe, certeza: cls.certeza, tendencia, estagnado: semRecorde, limite: ctx.perfil?.limite ?? null,
+    recorde: melhor ? (({ trabalho, ...h }) => h)(melhor) : null, previsao, chance, recomendacao,
+    regressao: cls.classe === 'queda' ? { pct: tendencia ? -tendencia.pctSemana : null } : null, causa, confirmarEm, descanso,
+    modelo: { c: p.k, te: p.te, cFonte: p.kFonte, treinos: n, forca: arredondar(forcaAgora) },
+  };
 }
 
 /**

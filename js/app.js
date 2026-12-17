@@ -463,7 +463,7 @@ function centrarDia(faixaAntes) {
 const planoTreino = () => lerPlanoTreino(app.estado.config.treinoPlano ?? '{"dias":[]}');
 const chaveSessao = (dia) => `treinoSessao:${dia}`;
 const sessaoDe = (dia) => lerSessao(app.estado.config[chaveSessao(dia)] ?? null)
-  ?? { dia, treinoId: null, exercicios: {}, cardios: [], cardio: null, encerrados: [], semAquecimento: [], aquecer: {}, atualizadoEm: '' };
+  ?? { dia, treinoId: null, exercicios: {}, cardios: [], cardio: null, encerrados: [], semAquecimento: [], aquecer: {}, descansos: {}, atualizadoEm: '' };
 // O treino do dia com o aquecimento pensado pelo dia inteiro (treinoComAquecimento): a ordem
 // em que os exercicios foram feitos hoje, o que cada musculo ja levou, o que foi treinado
 // ontem e anteontem e a carga de hoje de cada exercicio.
@@ -1018,7 +1018,7 @@ function cartaoExercicio(ex, sessao, sessoes, dia, treinoId, indice, atual) {
   const topoDe = (k) => (ex.metodo === 'piramide' ? deTrabalho[k]?.p.alvo.reps ?? faixa.max : k === 0 && plano.segura?.precisa ? plano.segura.precisa : metaParaSubir(ex, k));
   const noTopoHoje = deTrabalho.filter((x, k) => x.f && x.f.reps >= topoDe(k)).length;
   const n = Math.max(1, deTrabalho.length);
-  const progHoje = validas.length > 0 ? progressao(ex, lista) : null;
+  const progHoje = validas.length > 0 ? progressao(ex, lista, hoje()) : null;
   const inteligente = progressaoInteligente(ex);
   const fechouSemCaber = inteligente && progHoje?.fechou && !progHoje.sobe;
   const liberou = inteligente ? Boolean(progHoje?.sobe) : noTopoHoje >= n;
@@ -1292,6 +1292,10 @@ function gravarSerie(ex, i, valor, treinoId) {
   const minimo = roteiro(ex).length;
   while (lista.length > minimo && lista.at(-1).reps === 0) lista.pop();
   s.exercicios[ex.id] = lista;
+  // O descanso PROGRAMADO deste exercicio hoje (18/12/2026), guardado na 1a serie: e com ele que a
+  // leitura compara o desempenho entre as series. Nunca o tempo real (pausas, conversa) nem dias parados.
+  s.descansos ??= {};
+  if (!(ex.id in s.descansos)) s.descansos[ex.id] = ex.descansoS ?? null;
   s.treinoId = treinoId;
   gravarSessao(s);
 }
@@ -4044,7 +4048,7 @@ function contextoDoGarry() {
           feitoHoje: textoDasSeries(seriesDeTrabalho(sessao.exercicios[ex.id])) || null,
           aquecimento: { series: ex.aquecer ?? 0, porque: ex.aquecerMotivo ?? null, escolhidoNoPlano: ex.aquecimentoModo ?? 'auto' },
           musculo: MUSCULOS[ex.grupo] ?? ex.grupo,
-          evolucao: (() => { const a = analiseDoExercicio(ex, sessoes, dia); return { fase: a.fase, chanceDeEvoluirHoje: a.chance ? `${a.chance.nivel} (${a.chance.motivo})` : null, recomendacao: a.recomendacao.texto, alertas: a.alertas.map((x) => x.texto), treinosSemRecorde: a.estagnado, limiteDeEstagnacao: a.limite, prioridadeDoMusculo: ex.contexto?.prioridade ?? 'normal', diasDeDescansoDoMusculo: ex.contexto?.descansoHoje ?? null, tendencia: a.tendencia ? `${a.tendencia.direcao}, ${a.tendencia.pctSemana}%/semana na força (${a.tendencia.treinos} treinos)` : null }; })(),
+          evolucao: (() => { const a = analiseDoExercicio(ex, sessoes, dia); return { fase: a.fase, classe: a.classe, certeza: a.certeza, causaDaQueda: a.causa ?? null, treinosParaConfirmar: a.confirmarEm ?? null, descanso: a.descanso ? { acao: a.descanso.acao, programado: a.descanso.de ?? null, sugerido: a.descanso.para ?? null } : null, modelo: a.modelo ? { forcaEstimadaKg: a.modelo.forca, ruidoEntreTreinos: a.modelo.te, curva: a.modelo.cFonte } : null, chanceDeEvoluirHoje: a.chance ? `${a.chance.nivel} (${a.chance.motivo})` : null, recomendacao: a.recomendacao.texto, alertas: a.alertas.map((x) => x.texto), treinosSemRecorde: a.estagnado, limiteDeEstagnacao: a.limite, prioridadeDoMusculo: ex.contexto?.prioridade ?? 'normal', diasDeDescansoDoMusculo: ex.contexto?.descansoHoje ?? null, tendencia: a.tendencia ? `${a.tendencia.direcao}, ${a.tendencia.pctSemana}%/semana na força (${a.tendencia.treinos} treinos)` : null }; })(),
         };
       }),
     },

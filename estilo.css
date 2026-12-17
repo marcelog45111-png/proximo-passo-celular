@@ -1786,6 +1786,8 @@ div.cardio-item { grid-template-columns: minmax(0, 1fr) auto; cursor: default; }
 /* ---------- progressao inteligente (17/12/2026) ---------- */
 .ex-leitura[data-tipo="segura"] { border-left-color: var(--ciano); }
 .ex-leitura[data-tipo="manutencao"] { border-left-color: var(--texto-3); }
+.ex-leitura[data-tipo="estavel"], .ex-leitura[data-tipo="faltam"] { border-left-color: var(--texto-3); }
+.ex-alerta[data-tipo="descansoLongo"] svg, .ex-alerta[data-tipo="pontual"] svg { color: var(--texto-3); }
 .ex-alerta { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0 0 !important; font-size: 0.82rem !important; color: var(--texto-2) !important; }
 .ex-alerta svg { flex: none; width: 15px; height: 15px; margin-top: 2px; color: var(--laranja); }
 .prio-linha { display: grid; gap: 4px; margin-top: 12px; }
