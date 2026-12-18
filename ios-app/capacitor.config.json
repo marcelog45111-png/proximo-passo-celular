@@ -1,0 +1,12 @@
+{
+  "appId": "io.github.marcelog45111.proximopasso",
+  "appName": "Próximo Passo",
+  "webDir": "www",
+  "backgroundColor": "#070a09",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#070a09",
+    "scrollEnabled": true,
+    "limitsNavigationsToAppBoundDomains": false
+  }
+}

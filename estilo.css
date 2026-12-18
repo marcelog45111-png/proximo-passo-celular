@@ -1797,3 +1797,6 @@ div.cardio-item { grid-template-columns: minmax(0, 1fr) auto; cursor: default; }
 .prio-modos .entrada-modo[data-valor="prioridade"][aria-pressed="true"] { color: var(--tinta); }
 .prio-modos .entrada-modo[data-valor="manutencao"][aria-pressed="true"] { color: var(--ciano); }
 .jogo-chance .jogo-alerta { color: var(--laranja); font-size: 0.8rem; }
+
+/* App do iPhone (18/12/2026): o que o iPhone liberou, em Ajustes. */
+.lista-iphone { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; font-size: .9rem; color: var(--texto-2); }

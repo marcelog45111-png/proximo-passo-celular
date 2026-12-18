@@ -1,0 +1,106 @@
+# O projeto do Xcode, gerado pelo XcodeGen no Mac do GitHub (scripts/montar.sh copia este arquivo para
+# ios/App/ e roda `xcodegen generate`). Ninguem abre o Xcode: o projeto nasce aqui a cada compilacao.
+# Dois alvos: o app (Capacitor + o plugin PPNativo) e a extensao de widgets (Atividade ao Vivo do descanso).
+name: App
+options:
+  bundleIdPrefix: io.github.marcelog45111
+  deploymentTarget:
+    iOS: "16.2"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+    CODE_SIGN_STYLE: Manual
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_IDENTITY: ""
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGNING_ALLOWED: "NO"
+    ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+packages:
+  CapApp-SPM:
+    path: CapApp-SPM
+targets:
+  App:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+        excludes:
+          - "public"
+          - "public/**"
+          - "Info.plist"
+          - "*.entitlements"
+      - path: App/public
+        type: folder
+        buildPhase: resources
+      - path: ../../nativo
+        group: Nativo
+    dependencies:
+      - package: CapApp-SPM
+        product: CapApp-SPM
+      - target: Widgets
+        embed: true
+    entitlements:
+      path: App/App.entitlements
+      properties:
+        com.apple.developer.healthkit: true
+        com.apple.developer.healthkit.access: []
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDevelopmentRegion: pt-BR
+        CFBundleDisplayName: Próximo Passo
+        CFBundleName: $(PRODUCT_NAME)
+        CFBundleExecutable: $(EXECUTABLE_NAME)
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleInfoDictionaryVersion: "6.0"
+        CFBundlePackageType: APPL
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchStoryboardName: LaunchScreen
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIStatusBarStyle: UIStatusBarStyleLightContent
+        UIViewControllerBasedStatusBarAppearance: false
+        UIUserInterfaceStyle: Dark
+        NSSupportsLiveActivities: true
+        NSHealthShareUsageDescription: O Próximo Passo lê os treinos que o Apple Watch grava no Saúde (tempo e calorias) para preencher o seu cardio.
+        NSHealthUpdateUsageDescription: O Próximo Passo não grava nada no Saúde.
+    settings:
+      base:
+        PRODUCT_NAME: App
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.marcelog45111.proximopasso
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    scheme: {}
+  Widgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ../../widget
+        group: Widgets
+      - path: ../../nativo/DescansoAtributos.swift
+        group: Widgets
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Próximo Passo
+        CFBundleName: $(PRODUCT_NAME)
+        CFBundleExecutable: $(EXECUTABLE_NAME)
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleInfoDictionaryVersion: "6.0"
+        CFBundlePackageType: XPC!
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_NAME: Widgets
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.marcelog45111.proximopasso.widgets
+        SKIP_INSTALL: "YES"

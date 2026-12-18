@@ -7,6 +7,7 @@
 // cada serie vem o veredito (subiu, igual, abaixo) e o descanso; no fim, a conta que
 // libera ou nao a carga do PROXIMO treino. As regras moram em treino.js: aqui e so tela.
 
+import { toque } from './nativo.js';
 import { campoNumero, h, icone, numeroBr, selo, cargaReps } from './dom.js';
 import { ateAProximaFase, cadenciaDaSerie, intervaloAntes, METODOS, momentoDaCadencia, planoDeHoje, regraDaCarga, regraDaSerie, relogio, resultadoDoExercicio, veredito } from './treino.js';
 import * as movimento from './movimento.js';
@@ -247,6 +248,7 @@ export function abrirJogo(partida, aoFechar) {
       descansoDaSerie = null;
       contando = { i, desde: Date.now(), pausaEm: null, pausadoMs: 0, pulo: 0 };
       ligarSom();
+      toque('medio');
       mostrarPasso(i, 0);
     };
     // Pausa no meio da serie (16/11/2026, "nao tem pausa"): o relogio para e volta de onde estava.
@@ -261,6 +263,7 @@ export function abrirJogo(partida, aoFechar) {
       medida = { i, seg: Math.max(1, Math.round(decorrido(contando))) };
       valor.seg = medida.seg;
       contando = null;
+      toque('leve');
       // O descanso conta a partir daqui: a serie acabou, anotar as reps ja e descanso.
       if (!ja) { descansarDepoisDe(i, i); descansoDaSerie = i; }
       mostrarPasso(i, 0);
@@ -272,6 +275,7 @@ export function abrirJogo(partida, aoFechar) {
       if (valor.reps <= 0) { movimento.nega(campoReps); return; }
       travar();
       o.gravar(i, valor);
+      toque('sucesso');
       mudou = true;
       medida = null;
       valores.delete(i);

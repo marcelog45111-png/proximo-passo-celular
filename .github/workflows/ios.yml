@@ -1,0 +1,63 @@
+# O app do iPhone, compilado de graca num Mac do GitHub (repositorio publico = minutos de macOS sem custo).
+# A cada push no main: monta o projeto (Capacitor + XcodeGen), prova no simulador, gera o .ipa sem
+# assinatura e publica um lancamento com o .ipa e a fonte do SideStore. Nenhum segredo e usado.
+name: App do iPhone
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: app-do-iphone
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: XcodeGen
+        run: brew install xcodegen
+
+      - name: Montar o projeto
+        run: bash ios-app/scripts/montar.sh
+
+      - name: Provar no simulador
+        run: bash ios-app/scripts/simulador.sh
+
+      - name: Guardar a prova do simulador
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: prova-simulador
+          path: ios-app/build/prova
+          if-no-files-found: ignore
+
+      - name: Gerar o .ipa
+        run: bash ios-app/scripts/ipa.sh "1.0.${{ github.run_number }}" "${{ github.run_number }}"
+
+      - name: Publicar o lancamento
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSAO="1.0.${{ github.run_number }}"
+          TAG="ios-${{ github.run_number }}"
+          BASE="https://github.com/${{ github.repository }}/releases/download/$TAG"
+          DONO="${GITHUB_REPOSITORY%%/*}"
+          NOME="${GITHUB_REPOSITORY#*/}"
+          ICONE="https://${DONO}.github.io/${NOME}/icone.png"
+          TAMANHO=$(stat -f%z ios-app/dist/ProximoPasso.ipa)
+          node ios-app/scripts/fonte.mjs "$VERSAO" "${{ github.run_number }}" "$TAMANHO" "$BASE/ProximoPasso.ipa" "$ICONE" > ios-app/dist/sidestore.json
+          gh release create "$TAG" ios-app/dist/ProximoPasso.ipa ios-app/dist/sidestore.json \
+            --title "App do iPhone $VERSAO" --latest \
+            --notes "Instale pelo SideStore. Fonte: https://github.com/${{ github.repository }}/releases/latest/download/sidestore.json"

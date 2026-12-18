@@ -22,6 +22,7 @@ import { abrirJogo, jogoAberto } from './jogo.js';
 import { corresponder, interpretarTreino, LIMITES, notaDoImportado, paraPlano } from './importar.js';
 import { lerBiblioteca, lerVideo, videoDoExercicio } from './execucao.js';
 import { guardarNomes, lerNomesSalvos, nomeConhecido, nomesDoPlano, sugerirNomes, tirarNome } from './exercicios-nomes.js';
+import * as nativo from './nativo.js';
 
 // ---------- guardado no aparelho ----------
 
@@ -1406,6 +1407,34 @@ function pilulas(chave, rotulo, opcoes, valor, escolher) {
   return { el: grupo, marcar };
 }
 
+/** Tipos do Saude (HKWorkoutActivityType, pelo nome que o nativo manda) para os tipos do app. */
+const TIPO_DO_SAUDE = { corrida: 'Corrida', caminhada: 'Caminhada', bicicleta: 'Bicicleta', eliptico: 'Elíptico', escada: 'Escada' };
+/**
+ * "Trazer do Apple Saúde" (18/12/2026): soma os treinos de cardio que o Saude tem no dia (o Apple Watch
+ * grava la) e preenche a folha. So aparece no app instalado; sem permissao ou sem treino, diz isso.
+ */
+function botaoDoSaude(dia, preencher) {
+  const linha = h('p', { class: 'cardio-dica', 'aria-live': 'polite' });
+  const botao = h('button', {
+    class: 'botao cheio', type: 'button', onclick: async () => {
+      botao.disabled = true;
+      linha.textContent = 'Lendo o Apple Saúde…';
+      const r = await nativo.cardioDoSaude(dia);
+      botao.disabled = false;
+      if (!r || r.erro) { linha.textContent = r?.erro ? `O Saúde não respondeu: ${r.erro}` : 'O Saúde não respondeu.'; return; }
+      const cardios = (r.treinos ?? []).filter((t) => t.tipo !== 'forca');
+      if (cardios.length === 0) { linha.textContent = 'Nenhum cardio no Saúde neste dia. Se o Apple Watch gravou, confira em Ajustes > Saúde > Acesso a Dados se o Próximo Passo pode ler Treinos.'; return; }
+      const minutos = Math.max(1, Math.round(cardios.reduce((n, t) => n + t.minutos, 0)));
+      const kcal = Math.round(cardios.reduce((n, t) => n + (t.kcal ?? 0), 0));
+      const tipos = [...new Set(cardios.map((t) => TIPO_DO_SAUDE[t.tipo] ?? null))];
+      preencher({ minutos, kcal, tipo: tipos.length === 1 ? tipos[0] : null });
+      linha.textContent = `${cardios.length === 1 ? '1 treino' : `${cardios.length} treinos`} do Saúde: ${minutos} min${kcal > 0 ? ` · ${kcal} kcal` : ''}. Confira e salve.`;
+      nativo.toque('sucesso');
+    },
+  }, icone('cardio'), 'Trazer do Apple Saúde');
+  return h('div', { class: 'ed-secao' }, botao, linha);
+}
+
 /** Registrar um cardio novo (id null) ou mudar um que ja esta no dia (hoje, ou um dia que passou). */
 function abrirCardio(id, dia = hoje()) {
   const sessao = sessaoDe(dia);
@@ -1439,6 +1468,13 @@ function abrirCardio(id, dia = hoje()) {
 
   const intensidade = pilulas('cardio-intensidade', 'Intensidade', Object.entries(INTENSIDADES_DO_CARDIO), atual.intensidade, (v) => { atual.intensidade = v; });
   const campoKcal = h('input', { class: 'campo', inputmode: 'numeric', enterkeyhint: 'done', placeholder: 'Opcional', value: antigo?.kcal ?? '', 'aria-label': 'Calorias ativas' });
+  // No app do iPhone: os treinos que o Apple Watch gravou no Saude preenchem tempo e calorias.
+  const doSaude = nativo.ehNativo() ? botaoDoSaude(dia, (r) => {
+    campoMin.value = String(r.minutos);
+    rapidos.marcar(r.minutos);
+    if (r.kcal > 0) campoKcal.value = String(r.kcal);
+    if (r.tipo) { atual.tipo = r.tipo; tipo.marcar(r.tipo); }
+  }) : null;
   const meta = pilulas('cardio-meta', 'Meta de cardio por dia', METAS_DE_CARDIO.map((m) => [m, m === 0 ? 'Sem meta' : `${m} min`]), atual.meta, (v) => { atual.meta = v; });
 
   const tirar = antigo ? h('button', {
@@ -1453,10 +1489,11 @@ function abrirCardio(id, dia = hoje()) {
 
   const d = folha(`${antigo ? 'Editar cardio' : 'Adicionar cardio'}${dia !== hoje() ? ` · ${dataCurta(dia)}` : ''}`, [
     h('div', { class: 'cartao cardio-folha' },
+      doSaude,
       secao('Tipo', tipo.el),
       secao('Quanto tempo', passoMin, rapidos.el),
       secao('Intensidade', intensidade.el),
-      secao('Calorias ativas', campoKcal, h('p', { class: 'cardio-dica', texto: 'Se usar o Apple Watch, copie do app Atividade.' })),
+      secao('Calorias ativas', campoKcal, h('p', { class: 'cardio-dica', texto: nativo.ehNativo() ? 'Vem do Apple Saúde pelo botão acima, ou digite.' : 'Se usar o Apple Watch, copie do app Atividade.' })),
       secao('Meta por dia', meta.el, h('p', { class: 'cardio-dica', texto: 'Opcional. Com meta, o anel do cardio e a barra enchem até ela.' }))),
     tirar,
   ], {
@@ -1518,7 +1555,7 @@ function comecarDescanso(segundos, rotulo = 'Descanso', texto = '', de = null) {
 }
 
 function montarDescanso(estado) {
-  pararDescanso();
+  pararDescanso({ nativo: false });
   const s = estado;
   const el = h('div', { class: 'ilha', role: 'timer', 'aria-live': 'off', 'data-aberta': 'nao' });
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -1541,7 +1578,11 @@ function montarDescanso(estado) {
 
   const fmt = (seg) => `${Math.floor(seg / 60)}:${String(seg % 60).padStart(2, '0')}`;
   const resta = () => (s.pausadoResta ?? (s.fim - Date.now()));
-  const guardar = () => guardado.gravar('descanso', { fim: s.fim, total: s.total, pausadoResta: s.pausadoResta, rotulo: s.rotulo, texto: s.texto, de: s.de, apitos: s.apitos });
+  // No app do iPhone, cada mudanca tambem vai para a Atividade ao Vivo e reagenda o aviso do fim.
+  const guardar = () => {
+    guardado.gravar('descanso', { fim: s.fim, total: s.total, pausadoResta: s.pausadoResta, rotulo: s.rotulo, texto: s.texto, de: s.de, apitos: s.apitos });
+    nativo.descanso(s);
+  };
   let fecharDepois = null;
   function abrir() { el.dataset.aberta = 'sim'; topo.setAttribute('aria-expanded', 'true'); clearTimeout(fecharDepois); }
   function fechar() { el.dataset.aberta = 'nao'; topo.setAttribute('aria-expanded', 'false'); clearTimeout(fecharDepois); }
@@ -1595,7 +1636,8 @@ function montarDescanso(estado) {
   abrir();
   fecharDepois = setTimeout(fechar, 2600);
 }
-function pararDescanso() {
+function pararDescanso({ nativo: avisarNativo = true } = {}) {
+  if (avisarNativo) nativo.descanso(null);
   if (descanso === null) return;
   if (descanso.relogio) clearInterval(descanso.relogio);
   descanso.soltar?.();
@@ -1611,6 +1653,7 @@ function retomarDescanso() {
   montarDescanso({ ...g, pausadoResta: typeof g.pausadoResta === 'number' ? g.pausadoResta : null, apitos: Number(g.apitos) || 0 });
 }
 function apito() {
+  nativo.toque('aviso');
   try {
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
     const o = ctx.createOscillator();
@@ -2782,11 +2825,41 @@ function abrirAjustes() {
       })),
     cartaoPrioridades(),
     cartaoChaveDoGarry(),
+    nativo.ehNativo() ? cartaoDoIphone() : null,
     h('div', { class: 'cartao' },
-      h('p', { class: 'pequeno', texto: 'Para usar como app: no Safari, Compartilhar → Adicionar à Tela de Início.' }),
+      nativo.ehNativo() ? null : h('p', { class: 'pequeno', texto: 'Para usar como app: no Safari, Compartilhar → Adicionar à Tela de Início.' }),
       h('button', { class: 'botao texto perigo', style: 'margin-top:8px', onclick: sair, texto: 'Sair da conta neste iPhone' })),
     h('p', { class: 'pequeno', style: 'text-align:center', texto: 'Próximo Passo no iPhone · versão experimental 0.5' }),
   ]);
+}
+
+/**
+ * O que o app instalado ganhou do iPhone (18/12/2026): mostra o que esta ligado DE VERDADE, lido do
+ * proprio iPhone, e pede as permissoes num toque. Nada aqui aparece no Safari.
+ */
+function cartaoDoIphone() {
+  const linhas = h('ul', { class: 'lista-iphone' }, h('li', { texto: 'Conferindo…' }));
+  const sim = (v) => (v === true ? 'ligado' : v === false ? 'desligado' : 'sem resposta');
+  const ler = async () => {
+    const s = await nativo.situacao();
+    if (!s || s.erro) { linhas.replaceChildren(h('li', { texto: s?.erro ?? 'Sem resposta do iPhone.' })); return; }
+    linhas.replaceChildren(
+      h('li', { texto: `Aviso do fim do descanso: ${s.avisos === 'liberado' ? 'ligado' : s.avisos === 'negado' ? 'negado (Ajustes do iPhone > Notificações)' : 'ainda não pedido'}` }),
+      h('li', { texto: `Descanso na tela bloqueada e na Dynamic Island: ${sim(s.atividadeAoVivo)}` }),
+      h('li', { texto: `Apple Saúde: ${s.saude === 'disponivel' ? 'disponível' : s.saude === 'semPermissao' ? 'o app foi instalado sem a permissão do Saúde' : 'indisponível neste aparelho'}` }));
+  };
+  ler();
+  return h('div', { class: 'cartao' },
+    h('p', { class: 'pequeno', texto: 'App do iPhone' }),
+    linhas,
+    h('button', {
+      class: 'botao cheio', style: 'margin-top:10px', onclick: async (ev) => {
+        ev.currentTarget.disabled = true;
+        await nativo.pedirPermissoes();
+        await ler();
+        ev.currentTarget.disabled = false;
+      }, texto: 'Ligar avisos e Apple Saúde',
+    }));
 }
 
 /**
@@ -4170,5 +4243,6 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   desenhar();
   retomarDescanso();
   carregarBiblioteca();
+  if (nativo.ehNativo()) nativo.situacao().then((s) => console.log(`[pp-nativo] pronto ${JSON.stringify(s)}`));
   if (app.sinc !== null && app.estado.cursor > 0) sincronizar();
 })();

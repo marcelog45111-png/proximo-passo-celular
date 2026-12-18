@@ -1,0 +1,10 @@
+{
+  "name": "proximo-passo-ios",
+  "private": true,
+  "description": "O app do iPhone empacotado com o Capacitor. So roda no GitHub Actions (macOS); ver LEIA-ME.md.",
+  "devDependencies": {
+    "@capacitor/cli": "9.2.0",
+    "@capacitor/core": "9.2.0",
+    "@capacitor/ios": "9.2.0"
+  }
+}
