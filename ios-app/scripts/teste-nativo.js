@@ -17,6 +17,20 @@ setTimeout(async () => {
     log('descanso', r);
     log('situacao', await P.situacao());
     log('fim ok');
+    for (const s of [6, 16]) {
+      await new Promise((r) => setTimeout(r, s * 1000 - (s === 16 ? 6000 : 0)));
+      const raiz = document.querySelector('#app');
+      const primeiro = raiz?.firstElementChild;
+      log(`tela ${s}s`, {
+        texto: document.body.innerText.replace(/\s+/g, ' ').slice(0, 90),
+        filhos: raiz?.children.length ?? 0,
+        opacidade: primeiro ? getComputedStyle(primeiro).opacity : null,
+        visivel: document.visibilityState,
+        gsap: Boolean(window.gsap),
+        tweens: window.gsap?.globalTimeline?.getChildren?.(true, true, false).filter((x) => x.isActive()).length ?? null,
+        tamanho: `${innerWidth}x${innerHeight}`,
+      });
+    }
   } catch (e) {
     log('erro', String(e?.message ?? e));
   }

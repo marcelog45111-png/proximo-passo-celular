@@ -31,8 +31,10 @@ xcrun simctl boot "$UDID" || true
 xcrun simctl bootstatus "$UDID" -b
 xcrun simctl install "$UDID" ../../build/sim/Build/Products/Debug-iphonesimulator/App.app
 (xcrun simctl launch --console-pty "$UDID" "$ID" > "$PROVA/console.txt" 2>&1 &)
-sleep 25
-xcrun simctl io "$UDID" screenshot "$PROVA/1-app.png"
+sleep 10
+xcrun simctl io "$UDID" screenshot "$PROVA/1-app-10s.png"
+sleep 15
+xcrun simctl io "$UDID" screenshot "$PROVA/1-app-25s.png"
 # Sai do app: a Atividade ao Vivo fica na Dynamic Island.
 xcrun simctl launch "$UDID" com.apple.Preferences >/dev/null
 sleep 5
