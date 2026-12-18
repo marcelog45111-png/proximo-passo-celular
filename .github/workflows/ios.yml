@@ -17,7 +17,8 @@ concurrency:
 
 jobs:
   ipa:
-    runs-on: macos-latest
+    # macos-15: em 12/2026 o rotulo do macOS 26 (macos-latest) ficava na fila sem maquina.
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
@@ -25,6 +26,13 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+
+      - name: Xcode mais novo da maquina
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_*.app | sort -V | tail -n 1)
+          echo "Usando $XCODE"
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
 
       - name: XcodeGen
         run: brew install xcodegen
